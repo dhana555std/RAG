@@ -22,6 +22,7 @@ Metadata captured:
     - file_name: Original filename.
     - file_type: File extension.
     - file_size_bytes: Original file size.
+    - content_hash: SHA-256 of the file (change detection).
     - last_modified: Last modification timestamp.
     - page_number: PDF page number (PDF only).
 
@@ -38,6 +39,7 @@ Important:
     system. It is not a Python package.
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -92,6 +94,15 @@ def to_doc_id(file_path: Path) -> str:
 # COMMON METADATA EXTRACTION
 # ---------------------------------------------------------
 
+def file_content_hash(file_path: Path) -> str:
+    """SHA-256 of the file's bytes. Used to detect edited files."""
+    digest = hashlib.sha256()
+    with file_path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def get_file_metadata(file_path: Path) -> dict:
     """
     Extract common metadata associated with a source file.
@@ -114,6 +125,7 @@ def get_file_metadata(file_path: Path) -> dict:
         "file_name": file_path.name,
         "file_type": file_path.suffix.lower().replace(".", ""),
         "file_size_bytes": stat.st_size,
+        "content_hash": file_content_hash(file_path),
         "last_modified": datetime.fromtimestamp(
             stat.st_mtime,
             tz=timezone.utc

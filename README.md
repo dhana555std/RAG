@@ -88,6 +88,7 @@ RAG/
 │   ├── text_chunker.py        # Token-aware chunking
 │   ├── vector_store.py        # ChromaDB access, chunk IDs, list loaded files
 │   ├── initial_load.py        # Initial load: every file, skipping loaded ones
+│   ├── sync.py                # Sync the database with the docs folder (add/update/delete)
 │   └── document_ops.py        # Add / update / delete one file
 ├── retrieval/
 │   ├── retriever.py           # Vector search + reranking
@@ -301,6 +302,31 @@ Response `200`:
 `total_files` = ingested + skipped_already_loaded + skipped_unsupported + failed.
 Errors: `400` if the docs folder does not exist.
 
+### `POST /ingest/sync?force=false`
+
+Makes the database match the docs folder in one call. This is how edits and deletions made directly in the folder reach the database.
+
+| In the folder | In the database | Action |
+|---|---|---|
+| yes | no | **added** |
+| yes | yes, content changed | **updated** (chunks and metadata replaced) |
+| no | yes | **deleted** (chunks and metadata removed) |
+| yes | yes, content identical | **unchanged** |
+
+Changes are detected by a SHA-256 hash of the file (`content_hash` in the metadata), not by timestamps. A renamed or moved file appears as one `deleted` (old name) and one `added` (new name). Files ingested before hashes were stored are re-ingested once. `force=true` re-ingests every file, e.g. after changing `CHUNK_SIZE`.
+
+Response `200`:
+```json
+{
+  "added": ["new.pdf"],
+  "updated": ["folder/a.pdf"],
+  "deleted": ["old.pdf"],
+  "unchanged": ["b.docx"],
+  "failed": [{"doc_id": "scan.pdf", "reason": "No text found (empty or scanned file)"}]
+}
+```
+One failing file is reported and does not stop the others. Errors: `400` if the docs folder does not exist.
+
 ### `GET /documents`
 
 ```json
@@ -397,7 +423,7 @@ Ask about **content written in the documents**. File names and document numbers 
 
 1. Put documents in `data/source/`.
 2. Start the API: `python -m uvicorn app:app`.
-3. `POST /ingest/initial` once. Check `GET /documents`.
+3. `POST /ingest/initial` once. Check `GET /documents`. After that, `POST /ingest/sync` whenever files change.
 4. Later changes, one file at a time:
    - new file copied into the folder → `POST /documents`
    - file edited → `PUT /documents`

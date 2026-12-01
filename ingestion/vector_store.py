@@ -218,3 +218,23 @@ def get_ingested_doc_ids() -> dict:
             counts[doc_id] = counts.get(doc_id, 0) + 1
 
     return counts
+
+
+def get_ingested_hashes() -> dict:
+    """
+    Content hash recorded for each ingested file: {doc_id: content_hash}.
+
+    The hash is None for files ingested before hashes were stored.
+    """
+
+    records = get_vector_store().get(include=["metadatas"])
+
+    hashes = {}
+
+    for metadata in records["metadatas"]:
+        metadata = metadata or {}
+        doc_id = metadata.get("doc_id")
+        if doc_id and doc_id not in hashes:
+            hashes[doc_id] = metadata.get("content_hash")
+
+    return hashes

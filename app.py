@@ -23,6 +23,7 @@ from ingestion.document_ops import (
     update_document,
 )
 from ingestion.initial_load import initial_load
+from ingestion.sync import sync_source
 from ingestion.vector_store import get_ingested_doc_ids
 from retrieval import retrieve_documents
 
@@ -64,6 +65,15 @@ def ingest_initial():
     """Load every supported file in SOURCE_DIR. Files already loaded are skipped."""
     try:
         return initial_load()
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post("/ingest/sync")
+def ingest_sync(force: bool = Query(False, description="Re-ingest every file, even if unchanged.")):
+    """Make the database match the docs folder: add new files, update changed ones, remove deleted ones."""
+    try:
+        return sync_source(force=force)
     except FileNotFoundError as error:
         raise HTTPException(status_code=400, detail=str(error))
 
