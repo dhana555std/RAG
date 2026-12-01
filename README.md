@@ -76,6 +76,7 @@ The **same embedding model** must be used for ingestion and questions, or search
 ```text
 RAG/
 ├── app.py                     # FastAPI app: all REST endpoints
+├── auth.py                    # HTTP Basic authentication (applies to every endpoint)
 ├── main.py                    # Interactive command-line Q&A (no ingestion)
 ├── requirements.txt
 ├── .env.example               # Template for .env
