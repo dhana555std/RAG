@@ -14,10 +14,11 @@ load_dotenv()
 import os
 from urllib.parse import unquote
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from auth import require_basic_auth
 from generation import generate_answer
 from generation.llm import LLMConfigError
 from ingestion.document_loader import SUPPORTED_EXTENSIONS
@@ -34,7 +35,8 @@ from ingestion.vector_store import get_ingested_doc_ids
 from retrieval import retrieve_documents
 from retrieval.citations import build_citation, cited_source_ids
 
-app = FastAPI(title="RAG API")
+# Every endpoint requires HTTP Basic auth (see auth.py).
+app = FastAPI(title="RAG API", dependencies=[Depends(require_basic_auth)])
 
 
 # ---------------------------------------------------------------------

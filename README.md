@@ -18,6 +18,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - [Configuration (.env)](#configuration-env)
 - [Adding an LLM provider](#adding-an-llm-provider)
 - [Run the API](#run-the-api)
+- [Authentication](#authentication)
 - [API reference](#api-reference)
 - [Typical workflow](#typical-workflow)
 - [Command-line Q&A (main.py)](#command-line-qa-mainpy)
@@ -30,7 +31,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 
 ## Features
 
-- REST API (FastAPI) with an auto-generated test page at `/docs`.
+- REST API (FastAPI) protected by HTTP Basic authentication, with an auto-generated test page at `/docs`.
 - **Initial load** of every supported file in the docs folder. Files already in the database are skipped, so running it again does not re-embed anything.
 - **Add, update and delete a single document** without touching the rest of the database.
 - **Question → answer** endpoint: retrieve, rerank, generate, and return the answer with its sources.
@@ -193,6 +194,10 @@ TOP_K=5
 RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
 RERANKER_DEVICE=cpu
 
+# REST API login (HTTP Basic)
+API_USERNAME=admin
+API_PASSWORD=change-me
+
 # LLM. Providers: grok (default), gemini
 LLM_PROVIDER=grok
 LLM_MODEL=                 # blank = provider default (grok: grok-4, gemini: gemini-2.5-flash)
@@ -216,6 +221,8 @@ XAI_API_KEY=your_xai_api_key
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
 | `PUBLIC_BASE_URL` | request address | Base address used in citation links. Set it behind a proxy. |
+| `API_USERNAME` | — | **Required.** Username for the REST API (HTTP Basic). ASCII only. |
+| `API_PASSWORD` | — | **Required.** Password for the REST API. ASCII only. If either is unset, every request is refused with `500`. |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
 | `LLM_MODEL` | provider default | Model name for the chosen provider. Blank uses the provider's default. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature. |
@@ -271,6 +278,24 @@ Open **http://127.0.0.1:8000/docs** for the interactive test page.
 - **Do not use `--reload` on a server or in production.** It is a development convenience: it runs two processes and restarts (interrupting in-flight requests) whenever code changes.
 - The server listens on `127.0.0.1` (this machine only) and port `8000`.
 - The embedding model, reranker and LLM client load on the first request that needs them, so that request is slower.
+
+---
+
+## Authentication
+
+Every endpoint requires HTTP Basic authentication. Set `API_USERNAME` and `API_PASSWORD` in `.env` and restart the server.
+
+```bash
+curl -u admin:change-me http://127.0.0.1:8000/documents
+curl -u admin:change-me -X POST http://127.0.0.1:8000/query \
+     -H "Content-Type: application/json" -d '{"question": "What is this about?"}'
+```
+
+- In the `/docs` page, click **Authorize**, enter the username and password once, and **Try it out** sends them for you.
+- The `/docs` page and the API schema (`/openapi.json`) load without a login; they contain no data from your documents. Calling any endpoint from them still requires the credentials.
+- Wrong or missing credentials return `401`. If `API_USERNAME` or `API_PASSWORD` is not set, requests return `500` naming the missing setting; the API never runs unprotected.
+- Basic auth sends the password with every request, encoded but not encrypted. On anything other than localhost, run the API behind HTTPS.
+- Use an ASCII username and password.
 
 ---
 
@@ -425,6 +450,7 @@ Response `200`:
 | Code | When |
 |---|---|
 | `200` | Answered |
+| `401` | Missing or wrong username/password |
 | `400` | Question is only whitespace |
 | `500` | LLM is misconfigured (unknown `LLM_PROVIDER`, missing API key). The message names the setting |
 | `422` | Empty question, or `top_k` outside 1–20 |
@@ -440,7 +466,7 @@ Serves a source document (`.pdf` or `.docx`) from the docs folder, the target of
 | `400` | Path points outside the docs folder |
 | `404` | File does not exist or is not a supported type |
 
-Anyone who can reach the API can open any supported file in the docs folder. Add authentication before exposing it beyond a trusted network.
+This endpoint is protected by the same login as the rest of the API.
 
 Ask about **content written in the documents**. File names and document numbers are not part of the searchable text.
 
@@ -506,6 +532,8 @@ Databases built before `doc_id` was introduced have chunks without it. They cann
 | `Activate.ps1` cannot be loaded | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then activate again |
 | `ModuleNotFoundError` | The venv is not active, or packages were installed elsewhere. Activate `.venv` and reinstall from `requirements.txt`. |
 | `422 JSON decode error` in `/docs` | Backslashes in a path. Use `/` or `\\`. |
+| `401 Unauthorized` | Missing or wrong `API_USERNAME` / `API_PASSWORD`. Use `curl -u user:pass`, or **Authorize** in `/docs` |
+| `API authentication is not configured` | Set `API_USERNAME` and `API_PASSWORD` in `.env` and restart the server |
 | `404 Not Found` at `http://127.0.0.1:8000/` | Expected. Open `/docs`. |
 | `405 Method Not Allowed` | Endpoint opened in the browser address bar (sends GET). Use `/docs`. |
 | Port 8000 already in use | Stop the other server (Ctrl+C), or add `--port 8001` |
