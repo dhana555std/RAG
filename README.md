@@ -93,6 +93,7 @@ RAG/
 ├── retrieval/
 │   ├── retriever.py           # Vector search + reranking
 │   ├── reranker.py            # Cross-Encoder
+│   ├── citations.py           # Citation objects: file name, page, link
 │   └── query_processor.py
 └── generation/
     ├── generator.py           # LLM answer with citations (provider-agnostic)
@@ -214,6 +215,7 @@ XAI_API_KEY=your_xai_api_key
 | `EMBEDDING_DEVICE` | `cpu` | Device for the embedding model (`cpu`, `cuda`, `mps`). |
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
+| `PUBLIC_BASE_URL` | request address | Base address used in citation links. Set it behind a proxy. |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
 | `LLM_MODEL` | provider default | Model name for the chosen provider. Blank uses the provider's default. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature. |
@@ -399,13 +401,26 @@ Response `200`:
   "question": "What does the leave policy say about carry-over?",
   "answer": "Up to 10 days can be carried over [S1].",
   "sources": [
-    {"source_id": "S1", "doc_id": "policies/leave.pdf", "page_number": 4, "reranker_score": 6.2153}
+    {
+      "source_id": "S1",
+      "doc_id": "policies/leave.pdf",
+      "file_name": "leave.pdf",
+      "page_number": 4,
+      "path": "/srv/rag/data/source/policies/leave.pdf",
+      "url": "http://127.0.0.1:8000/files/policies/leave.pdf#page=4",
+      "reranker_score": 6.2153,
+      "cited": true
+    }
   ]
 }
 ```
 - `source_id` matches the `[S1]`, `[S2]` citations in the answer.
+- `cited`: `true` if the answer actually refers to that source. Sources with `false` were retrieved but not used.
+- `url`: opens the file through `GET /files/...`. For PDFs it ends in `#page=N`, so the browser opens the cited page. For `.docx` it opens the file only.
+- `path`: the file's location on the server.
 - `reranker_score`: higher means more relevant. It is a model score, not a probability.
 - `page_number` is `null` for `.docx` files.
+- Links use the address the request came in on. Set `PUBLIC_BASE_URL` (e.g. `https://rag.example.com`) when the API runs behind a proxy.
 
 | Code | When |
 |---|---|
@@ -414,6 +429,18 @@ Response `200`:
 | `500` | LLM is misconfigured (unknown `LLM_PROVIDER`, missing API key). The message names the setting |
 | `422` | Empty question, or `top_k` outside 1–20 |
 | `502` | LLM call failed (network, quota, rejected key) |
+
+### `GET /files/{doc_id}`
+
+Serves a source document (`.pdf` or `.docx`) from the docs folder, the target of the `url` in `/query` sources. PDFs open in the browser; append `#page=N` to jump to a page. Only files inside the docs folder are served.
+
+| Code | When |
+|---|---|
+| `200` | File returned |
+| `400` | Path points outside the docs folder |
+| `404` | File does not exist or is not a supported type |
+
+Anyone who can reach the API can open any supported file in the docs folder. Add authentication before exposing it beyond a trusted network.
 
 Ask about **content written in the documents**. File names and document numbers are not part of the searchable text.
 

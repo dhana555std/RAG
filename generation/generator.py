@@ -164,9 +164,11 @@ def prepare_context(
 
         source_id = f"S{index}"
 
+        # Relative doc_id, not the absolute server path: the LLM
+        # provider does not need to see the server's folder layout.
         source = metadata.get(
-            "source",
-            metadata.get("filename", "Unknown source")
+            "doc_id",
+            metadata.get("file_name", "Unknown source")
         )
 
         page_number = metadata.get(
