@@ -5,6 +5,7 @@ langchain-text-splitters
 langchain-chroma
 langchain-huggingface
 langchain-google-genai
+langchain-xai
 
 chromadb
 sentence-transformers
