@@ -24,6 +24,8 @@ from langchain_core.documents import Document
 from langchain_chroma import Chroma
 from langchain_huggingface import HuggingFaceEmbeddings
 
+from ingestion.text_chunker import CHUNK_SIZE, validate_chunk_size
+
 
 # ---------------------------------------------------------------------
 # Environment configuration
@@ -50,6 +52,8 @@ EMBEDDING_MODEL = os.getenv(
     "sentence-transformers/all-MiniLM-L6-v2"
 )
 
+EMBEDDING_DEVICE = os.getenv("EMBEDDING_DEVICE", "cpu")
+
 DISTANCE_METRIC = "cosine"
 
 
@@ -68,7 +72,7 @@ def get_embedding_function() -> HuggingFaceEmbeddings:
     return HuggingFaceEmbeddings(
         model_name=EMBEDDING_MODEL,
         model_kwargs={
-            "device": "cpu"
+            "device": EMBEDDING_DEVICE
         },
         encode_kwargs={
             "normalize_embeddings": True
@@ -98,6 +102,15 @@ def get_vector_store() -> Chroma:
     )
 
     embedding_function = get_embedding_function()
+
+    # Fail early if chunks are longer than the model can read.
+    model_limit = getattr(
+        getattr(embedding_function, "_client", None),
+        "max_seq_length",
+        None
+    )
+    if model_limit:
+        validate_chunk_size(CHUNK_SIZE, model_limit)
 
     vector_store = Chroma(
         collection_name=COLLECTION_NAME,

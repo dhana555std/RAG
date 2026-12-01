@@ -88,8 +88,7 @@ RAG/
 │   ├── text_chunker.py        # Token-aware chunking
 │   ├── vector_store.py        # ChromaDB access, chunk IDs, list loaded files
 │   ├── initial_load.py        # Initial load: every file, skipping loaded ones
-│   ├── document_ops.py        # Add / update / delete one file
-│   └── embedding.py
+│   └── document_ops.py        # Add / update / delete one file
 ├── retrieval/
 │   ├── retriever.py           # Vector search + reranking
 │   ├── reranker.py            # Cross-Encoder
@@ -211,6 +210,7 @@ XAI_API_KEY=your_xai_api_key
 | `CHUNK_SIZE` | `250` | **Tokens.** Keep it at or below ~250: `all-MiniLM-L6-v2` only reads the first 256 tokens of a chunk, so anything beyond that is not searchable. |
 | `CHUNK_OVERLAP` | `50` | Tokens shared between neighbouring chunks. Must be smaller than `CHUNK_SIZE`. |
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Changing it requires deleting and rebuilding the database. |
+| `EMBEDDING_DEVICE` | `cpu` | Device for the embedding model (`cpu`, `cuda`, `mps`). |
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |

@@ -99,6 +99,28 @@ def count_tokens(text: str) -> int:
 
 
 # ---------------------------------------------------------
+# CHUNK SIZE VALIDATION
+# ---------------------------------------------------------
+
+def validate_chunk_size(chunk_size: int, model_max_tokens: int) -> None:
+    """
+    Reject a chunk size the embedding model cannot fully read.
+
+    Models truncate input beyond their maximum sequence length, so tokens
+    past the limit are never embedded and cannot be found by search.
+    """
+
+    if chunk_size > model_max_tokens:
+        raise ValueError(
+            f"CHUNK_SIZE={chunk_size} tokens is larger than the embedding "
+            f"model's limit of {model_max_tokens} tokens, so the rest of "
+            f"each chunk would never be embedded. Lower CHUNK_SIZE to "
+            f"{model_max_tokens} or less (and re-ingest), or choose an "
+            f"embedding model with a longer limit."
+        )
+
+
+# ---------------------------------------------------------
 # DOCUMENT CHUNKING
 # ---------------------------------------------------------
 
