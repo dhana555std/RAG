@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from generation import generate_answer
+from generation.llm import LLMConfigError
 from ingestion.document_ops import (
     NotIngestedError,
     add_document,
@@ -118,7 +119,9 @@ def query_endpoint(request: QueryRequest):
 
     try:
         answer = generate_answer(query=request.question, documents=documents)
-    except Exception as error:  # LLM call failed (API key, network, quota...)
+    except LLMConfigError as error:  # server-side config problem (unknown provider, missing key)
+        raise HTTPException(status_code=500, detail=str(error))
+    except Exception as error:  # LLM call failed (network, quota...)
         raise HTTPException(status_code=502, detail=f"Answer generation failed: {error}")
 
     sources = [

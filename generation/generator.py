@@ -1,27 +1,29 @@
 
 """
-RAG answer generation using Google Gemini.
+RAG answer generation.
 
 Responsibilities:
 1. Accept the original user query.
 2. Accept retrieved and reranked document chunks.
 3. Build a context from the retrieved documents.
-4. Generate an answer using Google Gemini.
+4. Generate an answer with the configured LLM (see generation/llm).
 5. Provide source citations in the generated answer.
 
-The generator uses retrieved documents as its knowledge context.
+The generator is provider-agnostic: the LLM comes from
+generation.llm.create_llm(), chosen by LLM_PROVIDER (default: grok).
 It does not perform retrieval or reranking itself.
 """
 
-import os
 from pathlib import Path
 from typing import List, Optional
 
 from dotenv import load_dotenv
 from langchain_core.documents import Document
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_google_genai import ChatGoogleGenerativeAI
+
+from generation.llm import create_llm
 
 
 # ---------------------------------------------------------------------
@@ -32,54 +34,36 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(PROJECT_ROOT / ".env")
 
-GEMINI_API_KEY = os.getenv("GOOGLE_API_KEY")
-
-GEMINI_MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-2.5-flash"
-)
-
-GEMINI_TEMPERATURE = float(
-    os.getenv("GEMINI_TEMPERATURE", "0")
-)
-
 
 # ---------------------------------------------------------------------
-# Gemini initialization
+# LLM initialization
 # ---------------------------------------------------------------------
 
-_llm: Optional[ChatGoogleGenerativeAI] = None
+_llm: Optional[BaseChatModel] = None
 
 
-def get_llm() -> ChatGoogleGenerativeAI:
+def get_llm() -> BaseChatModel:
     """
-    Initialize the Gemini language model.
+    Return the configured chat model, creating it on first use.
 
-    The model is initialized only once and reused for subsequent
-    generation requests.
+    Provider, model and temperature come from LLM_PROVIDER, LLM_MODEL
+    and LLM_TEMPERATURE. Raises LLMConfigError when misconfigured.
     """
 
     global _llm
 
     if _llm is None:
-
-        if not GEMINI_API_KEY:
-            raise ValueError(
-                "GOOGLE_API_KEY is missing. "
-                "Add it to your project's .env file."
-            )
-
-        _llm = ChatGoogleGenerativeAI(
-            model=GEMINI_MODEL,
-            google_api_key=GEMINI_API_KEY,
-            temperature=GEMINI_TEMPERATURE
-        )
-
-        print(
-            f"Gemini model initialized: {GEMINI_MODEL}"
-        )
+        _llm = create_llm()
 
     return _llm
+
+
+def reset_llm_cache() -> None:
+    """Forget the cached model so the next call re-reads the environment."""
+
+    global _llm
+
+    _llm = None
 
 
 # ---------------------------------------------------------------------
@@ -90,7 +74,7 @@ def get_generation_prompt() -> ChatPromptTemplate:
     """
     Create the RAG generation prompt.
 
-    The prompt instructs Gemini to:
+    The prompt instructs the LLM to:
     - Answer using retrieved context.
     - Avoid unsupported assumptions.
     - Cite the relevant source identifiers.
@@ -154,7 +138,7 @@ def prepare_context(
     """
     Convert retrieved documents into a context string.
 
-    Each document is assigned a source identifier that Gemini can
+    Each document is assigned a source identifier that the LLM can
     use when generating citations.
 
     Args:
@@ -210,15 +194,17 @@ Content:
 
 def generate_answer(
     query: str,
-    documents: List[Document]
+    documents: List[Document],
+    llm: Optional[BaseChatModel] = None
 ) -> str:
     """
-    Generate an answer using Gemini and retrieved document context.
+    Generate an answer using the configured LLM and retrieved context.
 
     Args:
         query: Original user question.
         documents: Documents returned by the retrieval and reranking
                    pipeline.
+        llm: Optional chat model to use instead of the configured one.
 
     Returns:
         Generated answer containing source citations.
@@ -245,8 +231,8 @@ def generate_answer(
     # Prepare retrieved document context.
     context = prepare_context(documents)
 
-    # Initialize Gemini.
-    llm = get_llm()
+    # Use the injected LLM, or the configured one.
+    llm = llm or get_llm()
 
     # Create the generation chain.
     prompt = get_generation_prompt()

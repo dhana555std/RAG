@@ -1,8 +1,8 @@
 # RAG Application
 
-A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and Google Gemini.
+A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and a pluggable LLM (Grok by default).
 
-Documents are split into token-aware chunks, embedded locally and stored in a persistent ChromaDB collection. Questions are answered by retrieving the most relevant chunks, reranking them, and asking Gemini to write an answer that cites its sources.
+Documents are split into token-aware chunks, embedded locally and stored in a persistent ChromaDB collection. Questions are answered by retrieving the most relevant chunks, reranking them, and asking the LLM to write an answer that cites its sources.
 
 Everything is available through a REST API (FastAPI), so documents can be loaded, added, updated and deleted one at a time, and questions can be asked programmatically (for example by an evaluation framework).
 
@@ -16,6 +16,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - [Requirements](#requirements)
 - [Setup](#setup)
 - [Configuration (.env)](#configuration-env)
+- [Adding an LLM provider](#adding-an-llm-provider)
 - [Run the API](#run-the-api)
 - [API reference](#api-reference)
 - [Typical workflow](#typical-workflow)
@@ -61,7 +62,7 @@ Every chunk is stored with:
 ```
 Question -> embed -> ChromaDB finds RERANK_CANDIDATES nearest chunks (default 20)
          -> Cross-Encoder reranker keeps the best top_k (default 5)
-         -> Gemini writes the answer citing [S1], [S2] ...
+         -> the LLM writes the answer citing [S1], [S2] ...
          -> answer + sources
 ```
 
@@ -94,7 +95,8 @@ RAG/
 │   ├── reranker.py            # Cross-Encoder
 │   └── query_processor.py
 └── generation/
-    └── generator.py           # Gemini answer with citations
+    ├── generator.py           # LLM answer with citations (provider-agnostic)
+    └── llm/                   # Pluggable LLM layer (base, registry, factory, providers/)
 ```
 
 ---
@@ -103,7 +105,7 @@ RAG/
 
 - Python 3.10 or later
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
-- A Google Gemini API key
+- An API key for your LLM provider (xAI key for Grok, the default; Google key for Gemini)
 - Internet access on the first run (embedding and reranker models are downloaded from Hugging Face and cached)
 - Optional: LibreOffice, only if legacy `.doc` support is re-enabled (see [Known limitations](#known-limitations))
 
@@ -190,10 +192,12 @@ TOP_K=5
 RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2
 RERANKER_DEVICE=cpu
 
-# Gemini
-GOOGLE_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.5-flash
-GEMINI_TEMPERATURE=0
+# LLM. Providers: grok (default), gemini
+LLM_PROVIDER=grok
+LLM_MODEL=                 # blank = provider default (grok: grok-4, gemini: gemini-2.5-flash)
+LLM_TEMPERATURE=0
+XAI_API_KEY=your_xai_api_key
+# GOOGLE_API_KEY=your_google_api_key   # only when LLM_PROVIDER=gemini
 
 # Only needed if .doc support is re-enabled
 # LIBREOFFICE_PATH=C:/Program Files/LibreOffice/program/soffice.exe
@@ -209,9 +213,41 @@ GEMINI_TEMPERATURE=0
 | `EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Changing it requires deleting and rebuilding the database. |
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
-| `GOOGLE_API_KEY` | — | Required for answers. |
+| `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
+| `LLM_MODEL` | provider default | Model name for the chosen provider. Blank uses the provider's default. |
+| `LLM_TEMPERATURE` | `0` | Sampling temperature. |
+| `XAI_API_KEY` | — | Required when `LLM_PROVIDER=grok`. |
+| `GOOGLE_API_KEY` | — | Required when `LLM_PROVIDER=gemini`. |
 
 Changing `CHUNK_SIZE`, `CHUNK_OVERLAP` or `EMBEDDING_MODEL` changes how chunks are made. Delete `data/chroma_db` and run the initial load again afterwards.
+
+---
+
+## Adding an LLM provider
+
+The LLM layer follows the open/closed principle: adding a provider means adding a file, not editing existing code.
+
+1. Create `generation/llm/providers/<name>.py`:
+
+   ```python
+   from generation.llm.base import LLMProvider, LLMSettings
+   from generation.llm.registry import register_provider
+
+   @register_provider
+   class MyProvider(LLMProvider):
+       name = "myprovider"            # value of LLM_PROVIDER
+       default_model = "my-model"
+       api_key_env = "MY_API_KEY"
+
+       def build(self, settings: LLMSettings, api_key: str):
+           from my_sdk import ChatMyModel   # any LangChain chat model
+           return ChatMyModel(model=settings.model, temperature=settings.temperature, api_key=api_key)
+   ```
+
+2. Add `from generation.llm.providers import myprovider` to `generation/llm/providers/__init__.py`.
+3. Install its SDK, set `LLM_PROVIDER=myprovider` and `MY_API_KEY` in `.env`.
+
+`generator.py`, `factory.py` and `registry.py` do not change.
 
 ---
 
@@ -231,7 +267,7 @@ Open **http://127.0.0.1:8000/docs** for the interactive test page.
 - `python -m uvicorn` works even when `uvicorn` is not on PATH.
 - **Do not use `--reload` on a server or in production.** It is a development convenience: it runs two processes and restarts (interrupting in-flight requests) whenever code changes.
 - The server listens on `127.0.0.1` (this machine only) and port `8000`.
-- The embedding model, reranker and Gemini client load on the first request that needs them, so that request is slower.
+- The embedding model, reranker and LLM client load on the first request that needs them, so that request is slower.
 
 ---
 
@@ -329,7 +365,7 @@ Request:
 {"question": "What does the leave policy say about carry-over?", "top_k": 5}
 ```
 - `question`: required, not empty.
-- `top_k`: optional, 1–20, default 5. How many reranked chunks are given to Gemini.
+- `top_k`: optional, 1–20, default 5. How many reranked chunks are given to the LLM.
 
 Response `200`:
 ```json
@@ -349,8 +385,9 @@ Response `200`:
 |---|---|
 | `200` | Answered |
 | `400` | Question is only whitespace |
+| `500` | LLM is misconfigured (unknown `LLM_PROVIDER`, missing API key). The message names the setting |
 | `422` | Empty question, or `top_k` outside 1–20 |
-| `502` | Gemini call failed (API key, network, quota) |
+| `502` | LLM call failed (network, quota, rejected key) |
 
 Ask about **content written in the documents**. File names and document numbers are not part of the searchable text.
 
@@ -384,9 +421,9 @@ Starts an interactive question loop in the terminal. It **does not load document
   ```bash
   git ls-files data .env      # must print nothing
   ```
-- `.env` holds the Gemini API key and is git-ignored. Do not paste keys into code or commits.
+- `.env` holds the LLM API key and is git-ignored. Do not paste keys into code or commits.
 - Do not put client or company names, or real document names, in code, commit messages or PR descriptions.
-- Asking a question sends the retrieved chunk text to Gemini. Loading, chunking and embedding stay on your machine.
+- Asking a question sends the retrieved chunk text to the configured LLM provider. Loading, chunking and embedding stay on your machine.
 
 ### Upgrading from an older version
 
@@ -420,7 +457,8 @@ Databases built before `doc_id` was introduced have chunks without it. They cann
 | `405 Method Not Allowed` | Endpoint opened in the browser address bar (sends GET). Use `/docs`. |
 | Port 8000 already in use | Stop the other server (Ctrl+C), or add `--port 8001` |
 | Cannot delete `data/chroma_db` on Windows ("used by another process") | Stop the server and `main.py`, then `Get-Process python* \| Stop-Process -Force` and delete again |
-| `GOOGLE_API_KEY is missing` | Add it to `.env` in the project root and restart the server |
+| `XAI_API_KEY is not set` (or `GOOGLE_API_KEY`) | Add the key for your `LLM_PROVIDER` to `.env` in the project root and restart the server |
+| `Unknown LLM_PROVIDER` | Use one of the providers listed in the error message |
 | "unauthenticated requests to the HF Hub" warning | Harmless. Optionally set `HF_TOKEN` for faster model downloads. |
 | ChromaDB distance-metric error | The collection was created with a different metric. Back up and delete `data/chroma_db`, then run the initial load. |
 

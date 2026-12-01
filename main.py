@@ -7,7 +7,7 @@ Application workflow:
 3. Generate embeddings and store chunks in ChromaDB.
 4. Retrieve relevant chunks using cosine distance.
 5. Rerank retrieved chunks using a Cross-Encoder.
-6. Generate answers using Google Gemini.
+6. Generate answers using the configured LLM (default: Grok).
 7. Display the generated answer with source citations.
 
 Note:
@@ -124,7 +124,7 @@ def run_rag_pipeline() -> None:
     1. Accept a user question.
     2. Retrieve relevant chunks using cosine similarity.
     3. Rerank retrieved chunks using a Cross-Encoder.
-    4. Generate an answer using Gemini.
+    4. Generate an answer using the configured LLM.
     5. Display the generated answer with citations.
     """
 
@@ -177,7 +177,7 @@ def run_rag_pipeline() -> None:
             # Step 2: Answer Generation
             # ---------------------------------------------------------
 
-            print("\n[STEP 2] Generating answer using Gemini...")
+            print("\n[STEP 2] Generating answer using the configured LLM...")
 
             answer = generate_answer(
                 query=query,
