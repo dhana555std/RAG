@@ -45,3 +45,6 @@ chroma_db/
 .cache/
 .cache_huggingface/
 .cache_torch/
+
+# Plan execution scratch (superpowers)
+.superpowers/
