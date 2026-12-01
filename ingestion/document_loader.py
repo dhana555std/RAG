@@ -24,13 +24,17 @@ Metadata captured:
     - file_size_bytes: Original file size.
     - content_hash: SHA-256 of the file (change detection).
     - last_modified: Last modification timestamp.
-    - page_number: PDF page number (PDF only).
+    - page_number: Page number (PDF always; DOCX when it can be
+      determined, see DOCX_PAGE_MODE).
+    - page_source: Where page_number came from: "pdf",
+      "word_markers", "libreoffice" or "none".
 
 Important:
     PDF files are loaded page by page to preserve page-level
     traceability for future retrieval and citation.
 
-    DOCX files are loaded as individual documents.
+    DOCX files are split into pages when the page boundaries can be
+    determined (see load_docx); otherwise they load as one document.
 
     Legacy DOC files are converted to TXT using LibreOffice
     in headless mode.
@@ -50,9 +54,10 @@ from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 from pypdf import PdfReader
-import docx2txt
 
 from langchain_core.documents import Document
+
+from ingestion.docx_reader import read_docx_pages
 
 
 # ---------------------------------------------------------
@@ -84,6 +89,14 @@ SUPPORTED_EXTENSIONS = {
 # LibreOffice executable configuration.
 # The environment variable takes precedence.
 LIBREOFFICE_PATH = os.getenv("LIBREOFFICE_PATH")
+
+# How DOCX page numbers are determined (see load_docx):
+#   auto        Word's saved page markers, then LibreOffice, else no page numbers
+#   markers     Word's saved page markers only
+#   libreoffice convert to PDF with LibreOffice only
+#   none        never assign DOCX page numbers
+DOCX_PAGE_MODE = os.getenv("DOCX_PAGE_MODE", "auto").strip().lower()
+VALID_DOCX_PAGE_MODES = {"auto", "markers", "libreoffice", "none"}
 
 def to_doc_id(file_path: Path) -> str:
     """The file's 'shelf label': its path inside SOURCE_DIR, e.g. 'hr/leave.pdf'."""
@@ -137,15 +150,51 @@ def get_file_metadata(file_path: Path) -> dict:
 # PDF LOADER
 # ---------------------------------------------------------
 
+def _read_pdf_pages(file_path: Path) -> list[tuple[int, str]]:
+    """(page_number, text) for every non-empty page of a PDF."""
+
+    reader = PdfReader(str(file_path))
+
+    pages = []
+
+    for page_number, page in enumerate(reader.pages, start=1):
+
+        text = page.extract_text() or ""
+
+        # Ignore empty pages.
+        if text.strip():
+            pages.append((page_number, text))
+
+    return pages
+
+
+def _page_documents(
+    pages: list[tuple[int, str]],
+    metadata: dict,
+    page_source: str
+) -> list[Document]:
+    """One Document per page, carrying page_number and page_source."""
+
+    return [
+        Document(
+            page_content=text,
+            metadata={
+                **metadata,
+                "page_number": page_number,
+                "page_source": page_source
+            }
+        )
+        for page_number, text in pages
+        if text.strip()
+    ]
+
+
 def load_pdf(file_path: Path) -> list[Document]:
     """
     Extract text from a PDF file page by page.
 
-    Each PDF page becomes a separate LangChain Document.
-
-    This approach preserves page-level metadata, which is
-    useful when retrieving information and identifying
-    the original source page.
+    Each PDF page becomes a separate LangChain Document, which
+    preserves the page number for citations.
 
     Args:
         file_path (Path):
@@ -156,52 +205,70 @@ def load_pdf(file_path: Path) -> list[Document]:
             One LangChain Document per non-empty PDF page.
     """
 
-    documents = []
-
-    reader = PdfReader(str(file_path))
-
-    # Extract common metadata once per source file.
-    metadata = get_file_metadata(file_path)
-
-    for page_number, page in enumerate(
-        reader.pages,
-        start=1
-    ):
-
-        # Extract text from the current PDF page.
-        text = page.extract_text() or ""
-
-        # Ignore empty pages.
-        if not text.strip():
-            continue
-
-        # Add page-specific metadata.
-        page_metadata = {
-            **metadata,
-            "page_number": page_number
-        }
-
-        documents.append(
-            Document(
-                page_content=text,
-                metadata=page_metadata
-            )
-        )
-
-    return documents
+    return _page_documents(
+        _read_pdf_pages(file_path),
+        get_file_metadata(file_path),
+        "pdf"
+    )
 
 
 # ---------------------------------------------------------
 # DOCX LOADER
 # ---------------------------------------------------------
 
+def _docx_pages_via_libreoffice(file_path: Path) -> list[tuple[int, str]]:
+    """
+    Convert a DOCX to PDF with LibreOffice and return its pages.
+
+    Uses a throw-away LibreOffice profile so it works even while
+    LibreOffice is open, and pathlib/subprocess only (no shell), so it
+    behaves the same on Windows, macOS and Linux.
+    """
+
+    soffice_path = get_libreoffice_executable()
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+
+        subprocess.run(
+            [
+                soffice_path,
+                f"-env:UserInstallation={(Path(temp_dir) / 'profile').as_uri()}",
+                "--headless",
+                "--convert-to",
+                "pdf",
+                "--outdir",
+                temp_dir,
+                str(file_path.resolve())
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=180
+        )
+
+        pdf_path = Path(temp_dir) / f"{file_path.stem}.pdf"
+
+        if not pdf_path.exists():
+            raise RuntimeError("LibreOffice produced no PDF.")
+
+        return _read_pdf_pages(pdf_path)
+
+
 def load_docx(file_path: Path) -> list[Document]:
     """
-    Extract text from a Microsoft Word DOCX document.
+    Extract text from a Microsoft Word DOCX document, page by page
+    when possible.
 
-    The complete document is represented as one
-    LangChain Document. It will be divided into smaller
-    chunks later by the text_chunker module.
+    A DOCX file does not store its pages, so page numbers come from
+    (in the order tried, controlled by DOCX_PAGE_MODE):
+
+        1. Word's own page markers saved in the file
+           (ingestion/docx_reader.py). Pure Python, any OS.
+        2. A LibreOffice conversion to PDF, if LibreOffice is found.
+        3. Nothing: the document loads as one Document without a
+           page_number. A missing page number is preferred to a wrong one.
+
+    page_source in the metadata records which method was used.
 
     Args:
         file_path (Path):
@@ -209,18 +276,58 @@ def load_docx(file_path: Path) -> list[Document]:
 
     Returns:
         list[Document]:
-            A list containing one Document if text exists.
+            One Document per page, or a single Document when pages
+            are unknown. Empty if the file has no text.
     """
 
-    text = docx2txt.process(str(file_path))
+    mode = DOCX_PAGE_MODE
 
-    if not text.strip():
+    if mode not in VALID_DOCX_PAGE_MODES:
+        raise ValueError(
+            f"DOCX_PAGE_MODE='{mode}' is not valid. "
+            f"Use one of: {', '.join(sorted(VALID_DOCX_PAGE_MODES))}."
+        )
+
+    parsed = read_docx_pages(file_path)
+
+    if not parsed.text.strip():
         return []
+
+    metadata = get_file_metadata(file_path)
+
+    if mode in ("auto", "markers"):
+
+        if parsed.trustworthy:
+            return _page_documents(
+                list(enumerate(parsed.pages, start=1)),
+                metadata,
+                "word_markers"
+            )
+
+        if mode == "markers":
+            print(
+                f"Warning: no reliable page markers in {file_path.name}; "
+                f"page numbers unavailable."
+            )
+
+    if mode in ("auto", "libreoffice"):
+
+        try:
+            pages = _docx_pages_via_libreoffice(file_path)
+
+            if pages:
+                return _page_documents(pages, metadata, "libreoffice")
+
+        except Exception as exc:
+            print(
+                f"Warning: could not determine pages for "
+                f"{file_path.name} with LibreOffice: {exc}"
+            )
 
     return [
         Document(
-            page_content=text,
-            metadata=get_file_metadata(file_path)
+            page_content=parsed.text,
+            metadata={**metadata, "page_source": "none"}
         )
     ]
 
@@ -236,7 +343,7 @@ def get_libreoffice_executable() -> str:
     Lookup order:
         1. LIBREOFFICE_PATH environment variable.
         2. Executable available in system PATH.
-        3. Default macOS installation path.
+        3. Default installation paths (macOS, Linux, Windows).
 
     Returns:
         str:
@@ -265,13 +372,23 @@ def get_libreoffice_executable() -> str:
     if executable:
         return executable
 
-    # Third priority: default macOS installation path.
-    macos_path = Path(
-        "/Applications/LibreOffice.app/Contents/MacOS/soffice"
-    )
+    # Third priority: default installation locations per OS.
+    default_locations = [
+        Path("/Applications/LibreOffice.app/Contents/MacOS/soffice"),
+        Path("/usr/bin/soffice"),
+        Path("/usr/local/bin/soffice"),
+    ]
 
-    if macos_path.is_file():
-        return str(macos_path)
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = os.environ.get(variable)
+        if base:
+            default_locations.append(
+                Path(base) / "LibreOffice" / "program" / "soffice.exe"
+            )
+
+    for location in default_locations:
+        if location.is_file():
+            return str(location)
 
     raise FileNotFoundError(
         "LibreOffice executable not found. "

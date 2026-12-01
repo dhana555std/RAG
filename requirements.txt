@@ -13,7 +13,6 @@ tiktoken
 
 python-dotenv
 pypdf
-docx2txt
 fonttools
 
 sentence-transformers

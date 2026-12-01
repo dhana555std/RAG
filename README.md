@@ -18,6 +18,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - [Configuration (.env)](#configuration-env)
 - [Adding an LLM provider](#adding-an-llm-provider)
 - [Run the API](#run-the-api)
+- [DOCX page numbers](#docx-page-numbers)
 - [Authentication](#authentication)
 - [API reference](#api-reference)
 - [Typical workflow](#typical-workflow)
@@ -35,7 +36,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - **Initial load** of every supported file in the docs folder. Files already in the database are skipped, so running it again does not re-embed anything.
 - **Add, update and delete a single document** without touching the rest of the database.
 - **Question → answer** endpoint: retrieve, rerank, generate, and return the answer with its sources.
-- Loads PDF (`.pdf`) and Word (`.docx`) files, recursively from the docs folder.
+- Loads PDF (`.pdf`) and Word (`.docx`) files, recursively from the docs folder. Every answer source reports its file name, path and page number (see [DOCX page numbers](#docx-page-numbers)).
 - One bad file never stops a batch; it is reported with a reason.
 - Token-aware chunking (`tiktoken`), local embeddings (Sentence Transformers), cosine distance in ChromaDB.
 - Cross-Encoder reranking before generation.
@@ -87,6 +88,7 @@ RAG/
 │   └── chroma_db/             # Vector database (generated)
 ├── ingestion/
 │   ├── document_loader.py     # Find and read .pdf/.docx files, assign doc_id
+│   ├── docx_reader.py         # Split a .docx into pages (pure Python, any OS)
 │   ├── text_chunker.py        # Token-aware chunking
 │   ├── vector_store.py        # ChromaDB access, chunk IDs, list loaded files
 │   ├── initial_load.py        # Initial load: every file, skipping loaded ones
@@ -95,7 +97,7 @@ RAG/
 ├── retrieval/
 │   ├── retriever.py           # Vector search + reranking
 │   ├── reranker.py            # Cross-Encoder
-│   ├── citations.py           # Citation objects: file name, page, link
+│   ├── citations.py           # Citation objects: file name, path, page number
 │   └── query_processor.py
 └── generation/
     ├── generator.py           # LLM answer with citations (provider-agnostic)
@@ -110,7 +112,7 @@ RAG/
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - An API key for your LLM provider (xAI key for Grok, the default; Google key for Gemini)
 - Internet access on the first run (embedding and reranker models are downloaded from Hugging Face and cached)
-- Optional: LibreOffice, only if legacy `.doc` support is re-enabled (see [Known limitations](#known-limitations))
+- Optional: LibreOffice, a fallback for `.docx` page numbers (see [DOCX page numbers](#docx-page-numbers)) and needed only if legacy `.doc` support is re-enabled
 
 ---
 
@@ -206,7 +208,10 @@ LLM_TEMPERATURE=0
 XAI_API_KEY=your_xai_api_key
 # GOOGLE_API_KEY=your_google_api_key   # only when LLM_PROVIDER=gemini
 
-# Only needed if .doc support is re-enabled
+# DOCX page numbers: auto | markers | libreoffice | none (see README)
+DOCX_PAGE_MODE=auto
+
+# Optional: only if LibreOffice is not found automatically
 # LIBREOFFICE_PATH=C:/Program Files/LibreOffice/program/soffice.exe
 ```
 
@@ -221,7 +226,8 @@ XAI_API_KEY=your_xai_api_key
 | `EMBEDDING_DEVICE` | `cpu` | Device for the embedding model (`cpu`, `cuda`, `mps`). |
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
-| `PUBLIC_BASE_URL` | request address | Base address used in citation links. Set it behind a proxy. |
+| `DOCX_PAGE_MODE` | `auto` | How `.docx` page numbers are determined: `auto`, `markers`, `libreoffice` or `none`. See [DOCX page numbers](#docx-page-numbers). |
+| `LIBREOFFICE_PATH` | auto-detected | Full path to LibreOffice's `soffice`. Only needed if it is not on `PATH` or in its default location. |
 | `API_USERNAME` | — | **Required.** Username for the REST API (HTTP Basic). ASCII only. |
 | `API_PASSWORD` | — | **Required.** Password for the REST API. ASCII only. If either is unset, every request is refused with `500`. |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
@@ -279,6 +285,27 @@ Open **http://127.0.0.1:8000/docs** for the interactive test page.
 - **Do not use `--reload` on a server or in production.** It is a development convenience: it runs two processes and restarts (interrupting in-flight requests) whenever code changes.
 - The server listens on `127.0.0.1` (this machine only) and port `8000`.
 - The embedding model, reranker and LLM client load on the first request that needs them, so that request is slower.
+
+---
+
+## DOCX page numbers
+
+A `.docx` file does not store its pages; pagination is worked out whenever a program renders the document. PDF page numbers are exact. For `.docx` the application tries, in order (controlled by `DOCX_PAGE_MODE`):
+
+1. **Word's saved page markers** (`word_markers`). Word records where each page began the last time it laid out the file; explicit page breaks and next-page section breaks are counted too. Pure Python, no extra software, identical on Windows, macOS and Linux. This matches what Word shows if Word was the last program to save the file.
+2. **LibreOffice** (`libreoffice`), used only when the markers are missing or unreliable, for example a file last saved by Google Docs or generated by a script. The file is converted to PDF in a temporary folder and read page by page. LibreOffice is found via `LIBREOFFICE_PATH`, then `PATH`, then the default install locations for Windows, macOS and Linux.
+3. **No page number** (`none`). If neither works, the chunks have no `page_number` (`null` in the response). A missing page number is preferred to a wrong one.
+
+| `DOCX_PAGE_MODE` | Behaviour |
+|---|---|
+| `auto` (default) | Steps 1, 2, 3 in order |
+| `markers` | Step 1 only, otherwise no page numbers |
+| `libreoffice` | Step 2 only, otherwise no page numbers |
+| `none` | Never assign `.docx` page numbers |
+
+Page numbers for `.docx` are what the chosen renderer produced; Word on another computer with different fonts could paginate slightly differently. `page_source` in each citation tells you which method was used.
+
+Files already in the database keep the metadata they were ingested with. After upgrading or changing `DOCX_PAGE_MODE`, run `POST /ingest/sync?force=true` to refresh `.docx` page numbers.
 
 ---
 
@@ -431,9 +458,9 @@ Response `200`:
       "source_id": "S1",
       "doc_id": "policies/leave.pdf",
       "file_name": "leave.pdf",
-      "page_number": 4,
       "path": "/srv/rag/data/source/policies/leave.pdf",
-      "url": "http://127.0.0.1:8000/files/policies/leave.pdf#page=4",
+      "page_number": 4,
+      "page_source": "pdf",
       "reranker_score": 6.2153,
       "cited": true
     }
@@ -442,11 +469,10 @@ Response `200`:
 ```
 - `source_id` matches the `[S1]`, `[S2]` citations in the answer.
 - `cited`: `true` if the answer actually refers to that source. Sources with `false` were retrieved but not used.
-- `url`: opens the file through `GET /files/...`. For PDFs it ends in `#page=N`, so the browser opens the cited page. For `.docx` it opens the file only.
-- `path`: the file's location on the server.
+- `path`: the file's location on the machine running the API.
+- `page_number`: the page the passage is on. `null` when the page cannot be determined (only possible for `.docx`).
+- `page_source`: where the page number came from: `pdf`, `word_markers`, `libreoffice` or `none`. See [DOCX page numbers](#docx-page-numbers).
 - `reranker_score`: higher means more relevant. It is a model score, not a probability.
-- `page_number` is `null` for `.docx` files.
-- Links use the address the request came in on. Set `PUBLIC_BASE_URL` (e.g. `https://rag.example.com`) when the API runs behind a proxy.
 
 | Code | When |
 |---|---|
@@ -456,18 +482,6 @@ Response `200`:
 | `500` | LLM is misconfigured (unknown `LLM_PROVIDER`, missing API key). The message names the setting |
 | `422` | Empty question, or `top_k` outside 1–20 |
 | `502` | LLM call failed (network, quota, rejected key) |
-
-### `GET /files/{doc_id}`
-
-Serves a source document (`.pdf` or `.docx`) from the docs folder, the target of the `url` in `/query` sources. PDFs open in the browser; append `#page=N` to jump to a page. Only files inside the docs folder are served.
-
-| Code | When |
-|---|---|
-| `200` | File returned |
-| `400` | Path points outside the docs folder |
-| `404` | File does not exist or is not a supported type |
-
-This endpoint is protected by the same login as the rest of the API.
 
 Ask about **content written in the documents**. File names and document numbers are not part of the searchable text.
 

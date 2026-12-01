@@ -11,20 +11,14 @@ from dotenv import load_dotenv
 # Read .env BEFORE importing our modules, because they read settings at import time.
 load_dotenv()
 
-import os
-from urllib.parse import unquote
-
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from auth import require_basic_auth
 from generation import generate_answer
 from generation.llm import LLMConfigError
-from ingestion.document_loader import SUPPORTED_EXTENSIONS
 from ingestion.document_ops import (
     NotIngestedError,
-    _resolve,
     add_document,
     delete_document,
     update_document,
@@ -129,7 +123,7 @@ def delete_document_endpoint(file_path: str = Query(..., examples=["folder/file.
 # ---------------------------------------------------------------------
 
 @app.post("/query")
-def query_endpoint(request: QueryRequest, http_request: Request):
+def query_endpoint(request: QueryRequest):
     """Same as asking in main.py: retrieve top chunks, then generate an answer with sources."""
     try:
         documents = retrieve_documents(query=request.question, top_k=request.top_k)
@@ -143,33 +137,13 @@ def query_endpoint(request: QueryRequest, http_request: Request):
     except Exception as error:  # LLM call failed (network, quota...)
         raise HTTPException(status_code=502, detail=f"Answer generation failed: {error}")
 
-    # Links point back at this API. PUBLIC_BASE_URL overrides it behind a proxy.
-    base_url = os.getenv("PUBLIC_BASE_URL") or str(http_request.base_url)
     cited = cited_source_ids(answer)
 
     sources = []
     for number, doc in enumerate(documents, start=1):
         source_id = f"S{number}"
-        citation = build_citation(source_id, doc.metadata, base_url)
+        citation = build_citation(source_id, doc.metadata)
         citation["cited"] = source_id in cited  # True if the answer used it
         sources.append(citation)
 
     return {"question": request.question, "answer": answer, "sources": sources}
-
-
-# ---------------------------------------------------------------------
-# Source files (targets of the citation links)
-# ---------------------------------------------------------------------
-
-@app.get("/files/{doc_id:path}")
-def get_source_file(doc_id: str):
-    """Open a source document. PDFs open in the browser; add #page=N to jump to a page."""
-    try:
-        path = _resolve(unquote(doc_id))  # rejects anything outside the docs folder
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-
-    if path.suffix.lower() not in SUPPORTED_EXTENSIONS or not path.is_file():
-        raise HTTPException(status_code=404, detail=f"File not found: {doc_id}")
-
-    return FileResponse(path, filename=path.name, content_disposition_type="inline")
