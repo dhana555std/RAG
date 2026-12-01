@@ -17,9 +17,10 @@ def build_citation(source_id: str, metadata: dict) -> dict:
         source_id: Identifier used in the answer, e.g. "S1".
         metadata: Metadata of the retrieved chunk.
 
-    page_number is None when the page is unknown (for example a .docx
-    whose pages cannot be determined). page_source says where it came
-    from: "pdf", "word_markers", "libreoffice" or "none".
+    page_number is None when the page is unknown (a .txt file, or a Word
+    document whose pages cannot be determined). For .pptx it is the
+    slide number. page_source says where it came
+    from: "pdf", "word_markers", "libreoffice", "slide" or "none".
     """
 
     return {

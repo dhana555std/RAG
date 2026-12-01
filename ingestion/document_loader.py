@@ -8,7 +8,9 @@ Purpose:
 Supported formats:
     - PDF  (.pdf)
     - Word (.docx)
-    - Word legacy format (.doc)
+    - Word legacy format (.doc)      (needs LibreOffice)
+    - PowerPoint (.pptx)             (one page per slide)
+    - Plain text (.txt)              (no pages)
 
 Responsibilities:
     1. Read SOURCE_DIR from the project .env file.
@@ -27,7 +29,7 @@ Metadata captured:
     - page_number: Page number (PDF always; DOCX when it can be
       determined, see DOCX_PAGE_MODE).
     - page_source: Where page_number came from: "pdf",
-      "word_markers", "libreoffice" or "none".
+      "word_markers", "libreoffice", "slide" or "none".
 
 Important:
     PDF files are loaded page by page to preserve page-level
@@ -36,13 +38,18 @@ Important:
     DOCX files are split into pages when the page boundaries can be
     determined (see load_docx); otherwise they load as one document.
 
-    Legacy DOC files are converted to TXT using LibreOffice
-    in headless mode.
+    Legacy DOC files are converted to PDF using LibreOffice in
+    headless mode and read page by page.
+
+    PPTX files give one Document per slide (slide number = page number).
+
+    TXT files have no pages and load as one Document.
 
     LibreOffice must be installed separately on the operating
     system. It is not a Python package.
 """
 
+import codecs
 import hashlib
 import os
 import shutil
@@ -58,6 +65,7 @@ from pypdf import PdfReader
 from langchain_core.documents import Document
 
 from ingestion.docx_reader import read_docx_pages
+from ingestion.pptx_reader import read_pptx_slides
 
 
 # ---------------------------------------------------------
@@ -81,9 +89,11 @@ if not SOURCE_DIR.is_absolute():
 
 # Only these file formats will be processed.
 SUPPORTED_EXTENSIONS = {
-    #".doc",
+    ".doc",
     ".docx",
-    ".pdf"
+    ".pdf",
+    ".pptx",
+    ".txt"
 }
 
 # LibreOffice executable configuration.
@@ -216,9 +226,9 @@ def load_pdf(file_path: Path) -> list[Document]:
 # DOCX LOADER
 # ---------------------------------------------------------
 
-def _docx_pages_via_libreoffice(file_path: Path) -> list[tuple[int, str]]:
+def _pages_via_libreoffice(file_path: Path) -> list[tuple[int, str]]:
     """
-    Convert a DOCX to PDF with LibreOffice and return its pages.
+    Convert a .docx / .doc to PDF with LibreOffice and return its pages.
 
     Uses a throw-away LibreOffice profile so it works even while
     LibreOffice is open, and pathlib/subprocess only (no shell), so it
@@ -313,7 +323,7 @@ def load_docx(file_path: Path) -> list[Document]:
     if mode in ("auto", "libreoffice"):
 
         try:
-            pages = _docx_pages_via_libreoffice(file_path)
+            pages = _pages_via_libreoffice(file_path)
 
             if pages:
                 return _page_documents(pages, metadata, "libreoffice")
@@ -397,9 +407,9 @@ def get_libreoffice_executable() -> str:
     )
 
 
-def load_doc(file_path: Path) -> list[Document]:
+def _load_doc_text_only(file_path: Path) -> list[Document]:
     """
-    Extract text from legacy Microsoft Word DOC files.
+    Extract text from legacy Microsoft Word DOC files (no page numbers).
 
     Uses LibreOffice in headless mode to convert DOC files
     into TXT files, then reads the extracted text.
@@ -458,7 +468,7 @@ def load_doc(file_path: Path) -> list[Document]:
 
             # Read the extracted text.
             text = output_file.read_text(
-                encoding="utf-8",
+                encoding="utf-8-sig",
                 errors="replace"
             )
 
@@ -488,7 +498,114 @@ def load_doc(file_path: Path) -> list[Document]:
     return [
         Document(
             page_content=text,
-            metadata=get_file_metadata(file_path)
+            metadata={**get_file_metadata(file_path), "page_source": "none"}
+        )
+    ]
+
+
+def load_doc(file_path: Path) -> list[Document]:
+    """
+    Load a legacy Microsoft Word DOC file, page by page.
+
+    The file is converted to PDF with LibreOffice and read page by
+    page, so citations carry page numbers (page_source="libreoffice").
+    LibreOffice is required: it is the only way to read this format.
+
+    With DOCX_PAGE_MODE=none the text is extracted without pages.
+
+    Raises:
+        RuntimeError: LibreOffice is missing or the conversion failed.
+    """
+
+    if DOCX_PAGE_MODE == "none":
+        return _load_doc_text_only(file_path)
+
+    try:
+        pages = _pages_via_libreoffice(file_path)
+
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"LibreOffice is required to read .doc files but was not "
+            f"found ({exc}). Install it or set LIBREOFFICE_PATH in .env."
+        ) from exc
+
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"LibreOffice conversion timed out for: {file_path}"
+        ) from exc
+
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(
+            f"Unable to convert DOC file: {file_path}. "
+            f"Error: {exc.stderr}"
+        ) from exc
+
+    return _page_documents(
+        pages,
+        get_file_metadata(file_path),
+        "libreoffice"
+    )
+
+
+# ---------------------------------------------------------
+# PPTX LOADER
+# ---------------------------------------------------------
+
+def load_pptx(file_path: Path) -> list[Document]:
+    """
+    Extract text from a PowerPoint PPTX file, one Document per slide.
+
+    The slide number is the page number, so citations point at the
+    slide. Speaker notes are included with their slide.
+    """
+
+    return _page_documents(
+        read_pptx_slides(file_path),
+        get_file_metadata(file_path),
+        "slide"
+    )
+
+
+# ---------------------------------------------------------
+# TXT LOADER
+# ---------------------------------------------------------
+
+def _read_text_file(file_path: Path) -> str:
+    """
+    Decode a text file the same way on every OS.
+
+    UTF-16 (with byte-order mark) and UTF-8 (with or without a BOM)
+    are recognised; anything else is read as Windows-1252.
+    """
+
+    raw = file_path.read_bytes()
+
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return raw.decode("utf-16")
+
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def load_txt(file_path: Path) -> list[Document]:
+    """
+    Load a plain text file as one Document.
+
+    Text files have no pages, so there is no page_number
+    (page_source is "none").
+    """
+
+    text = _read_text_file(file_path)
+
+    if not text.strip():
+        return []
+
+    return [
+        Document(
+            page_content=text,
+            metadata={**get_file_metadata(file_path), "page_source": "none"}
         )
     ]
 
@@ -541,27 +658,11 @@ def load_documents() -> list[Document]:
 
     for file_path in files:
 
-        extension = file_path.suffix.lower()
-
         print(f"Loading: {file_path.name}")
 
         try:
 
-            if extension == ".pdf":
-
-                loaded = load_pdf(file_path)
-
-            elif extension == ".docx":
-
-                loaded = load_docx(file_path)
-
-            elif extension == ".doc":
-
-                loaded = load_doc(file_path)
-
-            else:
-
-                continue
+            loaded = load_file(file_path)
 
             documents.extend(loaded)
 
@@ -601,8 +702,13 @@ def list_source_files() -> list[Path]:
 def load_file(file_path: Path) -> list[Document]:
     """Load ONE file with the right loader."""
     extension = file_path.suffix.lower()
-    if extension == ".pdf":
-        return load_pdf(file_path)
-    if extension == ".docx":
-        return load_docx(file_path)
-    raise ValueError(f"Unsupported file type: {extension}")
+    loaders = {
+        ".pdf": load_pdf,
+        ".docx": load_docx,
+        ".doc": load_doc,
+        ".pptx": load_pptx,
+        ".txt": load_txt,
+    }
+    if extension not in loaders:
+        raise ValueError(f"Unsupported file type: {extension}")
+    return loaders[extension](file_path)

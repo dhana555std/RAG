@@ -18,6 +18,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - [Configuration (.env)](#configuration-env)
 - [Adding an LLM provider](#adding-an-llm-provider)
 - [Run the API](#run-the-api)
+- [Supported file types](#supported-file-types)
 - [DOCX page numbers](#docx-page-numbers)
 - [Authentication](#authentication)
 - [API reference](#api-reference)
@@ -36,7 +37,7 @@ Everything is available through a REST API (FastAPI), so documents can be loaded
 - **Initial load** of every supported file in the docs folder. Files already in the database are skipped, so running it again does not re-embed anything.
 - **Add, update and delete a single document** without touching the rest of the database.
 - **Question → answer** endpoint: retrieve, rerank, generate, and return the answer with its sources.
-- Loads PDF (`.pdf`) and Word (`.docx`) files, recursively from the docs folder. Every answer source reports its file name, path and page number (see [DOCX page numbers](#docx-page-numbers)).
+- Loads PDF (`.pdf`), Word (`.docx`, `.doc`), PowerPoint (`.pptx`) and plain text (`.txt`) files, recursively from the docs folder (see [Supported file types](#supported-file-types)). Every answer source reports its file name, path and page number (see [DOCX page numbers](#docx-page-numbers)).
 - One bad file never stops a batch; it is reported with a reason.
 - Token-aware chunking (`tiktoken`), local embeddings (Sentence Transformers), cosine distance in ChromaDB.
 - Cross-Encoder reranking before generation.
@@ -87,8 +88,9 @@ RAG/
 │   ├── source/                # Your documents (never committed)
 │   └── chroma_db/             # Vector database (generated)
 ├── ingestion/
-│   ├── document_loader.py     # Find and read .pdf/.docx files, assign doc_id
+│   ├── document_loader.py     # Find and read .pdf/.docx/.doc/.pptx/.txt files, assign doc_id
 │   ├── docx_reader.py         # Split a .docx into pages (pure Python, any OS)
+│   ├── pptx_reader.py         # Read a .pptx slide by slide (pure Python, any OS)
 │   ├── text_chunker.py        # Token-aware chunking
 │   ├── vector_store.py        # ChromaDB access, chunk IDs, list loaded files
 │   ├── initial_load.py        # Initial load: every file, skipping loaded ones
@@ -112,7 +114,7 @@ RAG/
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - An API key for your LLM provider (xAI key for Grok, the default; Google key for Gemini)
 - Internet access on the first run (embedding and reranker models are downloaded from Hugging Face and cached)
-- Optional: LibreOffice, a fallback for `.docx` page numbers (see [DOCX page numbers](#docx-page-numbers)) and needed only if legacy `.doc` support is re-enabled
+- LibreOffice, **required only for legacy `.doc` files**, and an optional fallback for `.docx` page numbers (see [Supported file types](#supported-file-types))
 
 ---
 
@@ -170,7 +172,7 @@ The status bar then shows the venv, and new terminals open inside it.
 ### Configure and add documents
 
 1. Copy `.env.example` to `.env` and fill in your values (see below).
-2. Put `.pdf` / `.docx` files in `data/source/` (subfolders are allowed).
+2. Put `.pdf`, `.docx`, `.doc`, `.pptx` or `.txt` files in `data/source/` (subfolders are allowed).
 
 ---
 
@@ -226,8 +228,8 @@ DOCX_PAGE_MODE=auto
 | `EMBEDDING_DEVICE` | `cpu` | Device for the embedding model (`cpu`, `cuda`, `mps`). |
 | `RERANK_CANDIDATES` | `20` | How many chunks vector search hands to the reranker. Also the maximum `top_k`. |
 | `TOP_K` | `5` | Chunks used for an answer in `main.py`. The API takes `top_k` per request (default 5). |
-| `DOCX_PAGE_MODE` | `auto` | How `.docx` page numbers are determined: `auto`, `markers`, `libreoffice` or `none`. See [DOCX page numbers](#docx-page-numbers). |
-| `LIBREOFFICE_PATH` | auto-detected | Full path to LibreOffice's `soffice`. Only needed if it is not on `PATH` or in its default location. |
+| `DOCX_PAGE_MODE` | `auto` | How Word page numbers are determined: `auto`, `markers`, `libreoffice` or `none`. For legacy `.doc`, `none` skips page numbers and any other value uses LibreOffice. See [DOCX page numbers](#docx-page-numbers). |
+| `LIBREOFFICE_PATH` | auto-detected | Full path to LibreOffice's `soffice`. Only needed if it is not on `PATH` or in its default location. Required for `.doc` files. |
 | `API_USERNAME` | — | **Required.** Username for the REST API (HTTP Basic). ASCII only. |
 | `API_PASSWORD` | — | **Required.** Password for the REST API. ASCII only. If either is unset, every request is refused with `500`. |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
@@ -285,6 +287,20 @@ Open **http://127.0.0.1:8000/docs** for the interactive test page.
 - **Do not use `--reload` on a server or in production.** It is a development convenience: it runs two processes and restarts (interrupting in-flight requests) whenever code changes.
 - The server listens on `127.0.0.1` (this machine only) and port `8000`.
 - The embedding model, reranker and LLM client load on the first request that needs them, so that request is slower.
+
+---
+
+## Supported file types
+
+| Type | Page number | How it is read |
+|---|---|---|
+| `.pdf` | the PDF page (`page_source: pdf`) | Text layer, page by page. Scanned PDFs without text fail (no OCR). |
+| `.docx` | determined as described in [DOCX page numbers](#docx-page-numbers) | Pure Python |
+| `.doc` | the page LibreOffice lays out (`page_source: libreoffice`) | Converted to PDF with LibreOffice, then read page by page. **LibreOffice must be installed.** |
+| `.pptx` | the **slide number** (`page_source: slide`) | Pure Python. Slides in presentation order, with speaker notes. Slide numbers, footers and dates are skipped. Empty slides are skipped. |
+| `.txt` | none (`page_number` is `null`, `page_source: none`) | Pure Python. Plain text has no pages, so none are invented. |
+
+Files with other extensions are skipped (`skipped_unsupported`). `~$` Office lock files and hidden files are ignored.
 
 ---
 
@@ -470,8 +486,8 @@ Response `200`:
 - `source_id` matches the `[S1]`, `[S2]` citations in the answer.
 - `cited`: `true` if the answer actually refers to that source. Sources with `false` were retrieved but not used.
 - `path`: the file's location on the machine running the API.
-- `page_number`: the page the passage is on. `null` when the page cannot be determined (only possible for `.docx`).
-- `page_source`: where the page number came from: `pdf`, `word_markers`, `libreoffice` or `none`. See [DOCX page numbers](#docx-page-numbers).
+- `page_number`: the page the passage is on (the slide number for `.pptx`). `null` when there are no pages (`.txt`) or they cannot be determined (Word files).
+- `page_source`: where the page number came from: `pdf`, `word_markers`, `libreoffice`, `slide` or `none`. See [Supported file types](#supported-file-types).
 - `reranker_score`: higher means more relevant. It is a model score, not a probability.
 
 | Code | When |
@@ -530,8 +546,10 @@ Databases built before `doc_id` was introduced have chunks without it. They cann
 | Limitation | Effect |
 |---|---|
 | Scanned / image-only PDFs | No OCR yet. Reported as `failed: No text found`. |
-| `.xlsx`, `.pptx`, `.htm`, `.txt` | Not supported. Listed under `skipped_unsupported`. |
-| Legacy `.doc` | Disabled (needs LibreOffice). Re-enable by adding `".doc"` back to `SUPPORTED_EXTENSIONS` in `ingestion/document_loader.py`. |
+| `.xlsx`, `.ppt`, `.htm`, `.rtf` | Not supported. Listed under `skipped_unsupported`. |
+| Legacy `.doc` | Needs LibreOffice. Without it the file is reported under `failed` with a message saying so. |
+| `.pptx` content | Text on slides and speaker notes only. Text inside images, charts and SmartArt is not read. |
+| `.txt` | No page numbers. Encoding: UTF-8 or UTF-16 (with BOM), otherwise Windows-1252. |
 | Initial load is synchronous | The request runs until every file is embedded. Fine for a POC; large corpora (GBs) need a background job or scheduler with a status endpoint. |
 | Initial load does not detect edits or deletions | Use `PUT` / `DELETE` for changed or removed files. |
 | No relevance cutoff | `/query` always returns `top_k` sources, even when the answer is "not enough information". Treat `sources` as *retrieved*, not necessarily *used*. |
