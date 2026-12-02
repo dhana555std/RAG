@@ -8,7 +8,8 @@ are local files, so the path is the reference.
 
 import re
 
-_CITED_PATTERN = re.compile(r"\[S(\d+)\]")
+_BRACKETS = re.compile(r"\[([^\]]*)\]")
+_SOURCE_ID = re.compile(r"\bS(\d+)\b")
 
 
 def build_citation(source_id: str, metadata: dict) -> dict:
@@ -34,7 +35,30 @@ def build_citation(source_id: str, metadata: dict) -> dict:
     }
 
 
-def cited_source_ids(answer: str) -> set[str]:
-    """Source identifiers the answer actually refers to, e.g. {"S1", "S3"}."""
+def describe_source(citation: dict) -> str:
+    """
+    Short human-readable reference, e.g. "leave.pdf, page 4".
 
-    return {f"S{number}" for number in _CITED_PATTERN.findall(answer)}
+    The page is left out when unknown (for example a .txt file).
+    """
+
+    name = citation.get("file_name") or citation.get("doc_id") or "Unknown file"
+    page = citation.get("page_number")
+
+    return f"{name}, page {page}" if page else name
+
+
+def cited_source_ids(answer: str) -> set[str]:
+    """
+    Source identifiers the answer refers to, e.g. {"S1", "S3"}.
+
+    Handles single labels ("[S1]"), separate brackets ("[S1][S3]") and
+    combined ones ("[S1, S3]", "[S1; S3]").
+    """
+
+    cited = set()
+
+    for group in _BRACKETS.findall(answer):
+        cited.update(f"S{number}" for number in _SOURCE_ID.findall(group))
+
+    return cited
