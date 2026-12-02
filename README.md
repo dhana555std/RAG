@@ -499,6 +499,122 @@ Response `200`:
 | `422` | Empty question, or `top_k` outside 1–20 |
 | `502` | LLM call failed (network, quota, rejected key) |
 
+### `POST /retrieve` (Retriever + reranker only)
+
+Returns the best chunks for a question. **No LLM is called.** Use it to test retrieval on its own.
+
+Request:
+```json
+{"question": "What is the leave carry-over policy?", "top_k": 5, "candidate_top_k": 20}
+```
+- `question`: required, not empty.
+- `top_k`: optional, 1–20, default 5. How many reranked chunks to return.
+- `candidate_top_k`: optional, 1–100, default `RERANK_CANDIDATES`. How many chunks vector search hands to the reranker. Must be at least `top_k`.
+
+Response `200`:
+```json
+{
+  "question": "What is the leave carry-over policy?",
+  "top_k": 5,
+  "chunks": [
+    {
+      "source_id": "S1",
+      "text": "Employees may carry over up to 10 unused leave days...",
+      "doc_id": "policies/leave.pdf",
+      "file_name": "leave.pdf",
+      "path": "/srv/rag/data/source/policies/leave.pdf",
+      "page_number": 4,
+      "page_source": "pdf",
+      "chunk_id": 7,
+      "retrieval_rank": 3,
+      "cosine_similarity": 0.7123,
+      "rerank_rank": 1,
+      "reranker_score": 8.2130
+    }
+  ]
+}
+```
+- Chunks are in final order, best first. `retrieval_rank` is the position before reranking, `rerank_rank` after.
+- `reranker_score` is a model score (higher is more relevant), not a probability.
+- Fields that don't apply are `null` (for example `page_number` for `.txt`).
+
+| Code | When |
+|---|---|
+| `200` | Chunks returned (the list is empty if nothing is stored) |
+| `400` | `candidate_top_k` is smaller than `top_k`, or the vector store is misconfigured |
+| `401` | Missing or wrong login |
+| `422` | Empty question, or a number out of range |
+
+### `POST /generate` (Generator only)
+
+Answers a question from the chunks **you supply**. **No retrieval is done**, so the answer depends only on the question, the chunks and the LLM. Use it to test generation on its own.
+
+Request:
+```json
+{
+  "question": "What is the leave carry-over policy?",
+  "chunks": [
+    {"text": "Employees may carry over up to 10 unused leave days.",
+     "doc_id": "policies/leave.pdf", "page_number": 4}
+  ]
+}
+```
+- `chunks[].text` is required. `doc_id`, `file_name`, `path`, `page_number`, `page_source` and `reranker_score` are optional.
+- The chunk fields use the same names as in the `/retrieve` response, so you can post the `chunks` array from `/retrieve` as it is. Extra fields are ignored.
+- An empty `chunks` list is allowed. The answer is then a fixed "could not find relevant documents" message and the LLM is not called.
+
+Response `200` (same shape as `/query`):
+```json
+{
+  "question": "What is the leave carry-over policy?",
+  "answer": "Up to 10 days can be carried over [S1].",
+  "sources": [
+    {"source_id": "S1", "doc_id": "policies/leave.pdf", "file_name": null, "path": null,
+     "page_number": 4, "page_source": null, "reranker_score": 0.0, "cited": true}
+  ]
+}
+```
+`S1`, `S2`, … follow the order of the chunks you sent. `cited` is `true` for sources the answer refers to.
+
+| Code | When |
+|---|---|
+| `200` | Answer generated |
+| `401` | Missing or wrong login |
+| `422` | Empty question, or a chunk without `text` |
+| `500` | LLM misconfigured (unknown `LLM_PROVIDER`, missing API key) |
+| `502` | LLM call failed (network, quota, rejected key) |
+
+`POST /query` does both steps in one call.
+
+#### Testing with Promptfoo (or any external test tool)
+
+Both endpoints need the Basic login. Send it as an `Authorization` header with the base64 of `username:password`:
+```bash
+echo -n 'abc:xyz' | base64        # YWJjOnh5eg==
+```
+Example `promptfooconfig.yaml` for the retriever (an untested sketch; adjust to your Promptfoo version):
+```yaml
+providers:
+  - id: http://127.0.0.1:8000/retrieve
+    config:
+      method: POST
+      headers:
+        Content-Type: application/json
+        Authorization: "Basic YWJjOnh5eg=="
+      body:
+        question: "{{question}}"
+        top_k: 5
+      transformResponse: json
+tests:
+  - vars:
+      question: "How many leave days can be carried over?"
+      expected_doc: "policies/leave.pdf"
+    assert:
+      - type: javascript
+        value: "output.chunks[0].doc_id === context.vars.expected_doc"
+```
+For the generator, post `{"question": "{{question}}", "chunks": [...golden context...]}` to `/generate` and use `transformResponse: json.answer` so a rubric (`llm-rubric`) grades the answer text. Keep `LLM_TEMPERATURE=0` for repeatable results.
+
 Ask about **content written in the documents**. File names and document numbers are not part of the searchable text.
 
 ---
