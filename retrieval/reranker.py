@@ -12,6 +12,7 @@ Responsibilities:
 No external LLM API is required.
 """
 
+import math
 import os
 from typing import List
 
@@ -45,6 +46,24 @@ RERANKER_DEVICE = os.getenv(
 # Cross-Encoder initialization
 # ---------------------------------------------------------------------
 
+def _copy_weights_into_memory(cross_encoder: CrossEncoder) -> None:
+    """
+    Copy the model's weights from the memory-mapped file into ordinary,
+    aligned memory.
+
+    Recent transformers versions map the weights straight from the model
+    file, which can leave them at a misaligned address. On some CPUs the
+    float32 matrix multiply then returns NaN for every input, so every
+    reranker score is NaN and the ranking is meaningless. Copying the
+    weights once at load time avoids it.
+    """
+
+    model = cross_encoder.model
+
+    for tensor in list(model.parameters()) + list(model.buffers()):
+        tensor.data = tensor.data.clone()
+
+
 _cross_encoder = None
 
 
@@ -67,6 +86,8 @@ def get_reranker() -> CrossEncoder:
             model_name_or_path=RERANKER_MODEL,
             device=RERANKER_DEVICE
         )
+
+        _copy_weights_into_memory(_cross_encoder)
 
         print("Reranker model loaded successfully.")
 
@@ -111,6 +132,15 @@ def rerank_documents(
         query_document_pairs,
         show_progress_bar=False
     )
+
+    # NaN scores would silently scramble the ranking (sorting NaN is
+    # undefined), so refuse to continue instead.
+    if not all(math.isfinite(float(score)) for score in scores):
+        raise RuntimeError(
+            "The reranker returned NaN/infinite scores, so documents "
+            "cannot be ranked. This is a model or numeric-library problem "
+            "on this machine, not a problem with the question."
+        )
 
     # Attach reranker scores and preserve original retrieval ranks.
     ranked_documents = []

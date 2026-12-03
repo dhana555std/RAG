@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from langchain_core.documents import Document
 
 from ingestion.vector_store import get_vector_store
+from retrieval.citations import build_citation, describe_source
 from retrieval.reranker import rerank_documents
 
 
@@ -200,12 +201,19 @@ def display_retrieved_documents(
     print("FINAL RERANKED DOCUMENTS")
     print("=" * 80)
 
-    for document in documents:
+    for number, document in enumerate(documents, start=1):
 
         metadata = document.metadata
 
+        # The label the LLM cites in its answer, with the file it
+        # points to, e.g. "[S1] leave.pdf, page 4".
+        source_id = f"S{number}"
+        citation = build_citation(source_id, metadata)
+
+        print(f"\n[{source_id}] {describe_source(citation)}")
+
         print(
-            f"\nFinal Rank       : "
+            f"Final Rank       : "
             f"{metadata.get('rerank_rank', 'N/A')}"
         )
 
@@ -215,7 +223,7 @@ def display_retrieved_documents(
         )
 
         print(
-            f"Source           : "
+            f"Path             : "
             f"{metadata.get('source', 'Unknown')}"
         )
 

@@ -1,0 +1,401 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "RAG API", "version": "0.1.0" },
+  "paths": {
+    "/ingest/initial": {
+      "post": {
+        "summary": "Ingest Initial",
+        "description": "Load every supported file in SOURCE_DIR. Files already loaded are skipped.",
+        "operationId": "ingest_initial_ingest_initial_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          }
+        },
+        "security": [{ "HTTPBasic": [] }]
+      }
+    },
+    "/ingest/sync": {
+      "post": {
+        "summary": "Ingest Sync",
+        "description": "Make the database match the docs folder: add new files, update changed ones, remove deleted ones.",
+        "operationId": "ingest_sync_ingest_sync_post",
+        "security": [{ "HTTPBasic": [] }],
+        "parameters": [
+          {
+            "name": "force",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Re-ingest every file, even if unchanged.",
+              "default": false,
+              "title": "Force"
+            },
+            "description": "Re-ingest every file, even if unchanged."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/documents": {
+      "get": {
+        "summary": "List Documents",
+        "description": "What's in the database right now: {file name: number of chunks}.",
+        "operationId": "list_documents_documents_get",
+        "security": [{ "HTTPBasic": [] }],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Document Endpoint",
+        "description": "Ingest ONE new file that is already in the docs folder.",
+        "operationId": "add_document_endpoint_documents_post",
+        "security": [{ "HTTPBasic": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FileRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Update Document Endpoint",
+        "description": "Replace a file's chunks with its current content.",
+        "operationId": "update_document_endpoint_documents_put",
+        "security": [{ "HTTPBasic": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/FileRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Document Endpoint",
+        "description": "Remove all chunks of ONE file from the database (the file itself is not touched).",
+        "operationId": "delete_document_endpoint_documents_delete",
+        "security": [{ "HTTPBasic": [] }],
+        "parameters": [
+          {
+            "name": "file_path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "examples": ["folder/file.pdf"],
+              "title": "File Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/retrieve": {
+      "post": {
+        "summary": "Retrieve Endpoint",
+        "description": "Retriever + reranker only: return the best chunks for a question. No LLM is called.",
+        "operationId": "retrieve_endpoint_retrieve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RetrieveRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        },
+        "security": [{ "HTTPBasic": [] }]
+      }
+    },
+    "/generate": {
+      "post": {
+        "summary": "Generate Endpoint",
+        "description": "Generator only: answer a question from the chunks you supply. No retrieval is done.",
+        "operationId": "generate_endpoint_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GenerateRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        },
+        "security": [{ "HTTPBasic": [] }]
+      }
+    },
+    "/query": {
+      "post": {
+        "summary": "Query Endpoint",
+        "description": "Same as asking in main.py: retrieve top chunks, then generate an answer with sources.",
+        "operationId": "query_endpoint_query_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/QueryRequest" }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": { "application/json": { "schema": {} } }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        },
+        "security": [{ "HTTPBasic": [] }]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ChunkIn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Text",
+            "description": "The chunk's text."
+          },
+          "doc_id": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Doc Id",
+            "examples": ["policies/leave.pdf"]
+          },
+          "file_name": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "File Name"
+          },
+          "path": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Path"
+          },
+          "page_number": {
+            "anyOf": [{ "type": "integer" }, { "type": "null" }],
+            "title": "Page Number"
+          },
+          "page_source": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Page Source"
+          },
+          "reranker_score": {
+            "anyOf": [{ "type": "number" }, { "type": "null" }],
+            "title": "Reranker Score"
+          }
+        },
+        "type": "object",
+        "required": ["text"],
+        "title": "ChunkIn",
+        "description": "A chunk to answer from. Same field names as the chunks /retrieve returns,\nso a /retrieve response can be posted to /generate as it is."
+      },
+      "FileRequest": {
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "title": "File Path",
+            "description": "Path relative to the docs folder, or a full path inside it. Use / not \\.",
+            "examples": ["folder/file.pdf"]
+          }
+        },
+        "type": "object",
+        "required": ["file_path"],
+        "title": "FileRequest"
+      },
+      "GenerateRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Question",
+            "examples": ["What is the leave carry-over policy?"]
+          },
+          "chunks": {
+            "items": { "$ref": "#/components/schemas/ChunkIn" },
+            "type": "array",
+            "title": "Chunks",
+            "description": "The context the LLM may use. Empty list = no context."
+          }
+        },
+        "type": "object",
+        "required": ["question"],
+        "title": "GenerateRequest"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": { "$ref": "#/components/schemas/ValidationError" },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "QueryRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Question",
+            "examples": ["What is this document about?"]
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "description": "How many chunks to use for the answer.",
+            "default": 5
+          }
+        },
+        "type": "object",
+        "required": ["question"],
+        "title": "QueryRequest"
+      },
+      "RetrieveRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Question",
+            "examples": ["What is the leave carry-over policy?"]
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "description": "How many reranked chunks to return.",
+            "default": 5
+          },
+          "candidate_top_k": {
+            "anyOf": [
+              { "type": "integer", "maximum": 100.0, "minimum": 1.0 },
+              { "type": "null" }
+            ],
+            "title": "Candidate Top K",
+            "description": "How many chunks vector search hands to the reranker. Default: RERANK_CANDIDATES. Must be >= top_k."
+          }
+        },
+        "type": "object",
+        "required": ["question"],
+        "title": "RetrieveRequest"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": { "type": "string", "title": "Message" },
+          "type": { "type": "string", "title": "Error Type" },
+          "input": { "title": "Input" },
+          "ctx": { "type": "object", "title": "Context" }
+        },
+        "type": "object",
+        "required": ["loc", "msg", "type"],
+        "title": "ValidationError"
+      }
+    },
+    "securitySchemes": { "HTTPBasic": { "type": "http", "scheme": "basic" } }
+  }
+}

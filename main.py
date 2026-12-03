@@ -7,7 +7,7 @@ Application workflow:
 3. Generate embeddings and store chunks in ChromaDB.
 4. Retrieve relevant chunks using cosine distance.
 5. Rerank retrieved chunks using a Cross-Encoder.
-6. Generate answers using Google Gemini.
+6. Generate answers using the configured LLM (default: Grok).
 7. Display the generated answer with source citations.
 
 Note:
@@ -40,6 +40,7 @@ from retrieval import (
 )
 
 from generation import generate_answer
+from retrieval.citations import build_citation, cited_source_ids, describe_source
 
 
 # ---------------------------------------------------------------------
@@ -124,7 +125,7 @@ def run_rag_pipeline() -> None:
     1. Accept a user question.
     2. Retrieve relevant chunks using cosine similarity.
     3. Rerank retrieved chunks using a Cross-Encoder.
-    4. Generate an answer using Gemini.
+    4. Generate an answer using the configured LLM.
     5. Display the generated answer with citations.
     """
 
@@ -177,7 +178,7 @@ def run_rag_pipeline() -> None:
             # Step 2: Answer Generation
             # ---------------------------------------------------------
 
-            print("\n[STEP 2] Generating answer using Gemini...")
+            print("\n[STEP 2] Generating answer using the configured LLM...")
 
             answer = generate_answer(
                 query=query,
@@ -193,6 +194,22 @@ def run_rag_pipeline() -> None:
             print("=" * 80)
 
             print("\n" + answer)
+
+            # Map the [S1], [S2] labels in the answer to their files.
+            cited = cited_source_ids(answer)
+
+            print("\nSOURCES")
+            print("-" * 80)
+
+            for number, document in enumerate(
+                retrieved_documents,
+                start=1
+            ):
+                source_id = f"S{number}"
+                citation = build_citation(source_id, document.metadata)
+                note = "  (cited in answer)" if source_id in cited else ""
+
+                print(f"[{source_id}] {describe_source(citation)}{note}")
 
             print("\n" + "=" * 80)
 
