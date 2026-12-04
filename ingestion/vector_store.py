@@ -33,7 +33,7 @@ from ingestion.text_chunker import CHUNK_SIZE, validate_chunk_size
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 CHROMA_DIR = Path(
     os.getenv("CHROMA_DIR", "data/chroma_db")

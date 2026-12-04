@@ -61,7 +61,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 # Chunk configuration is expressed in tokens.
 CHUNK_SIZE = int(os.getenv("CHUNK_SIZE", 250))

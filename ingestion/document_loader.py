@@ -76,7 +76,7 @@ from ingestion.pptx_reader import read_pptx_slides
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # Load environment variables from the project root.
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 # Read the source directory from .env.
 SOURCE_DIR = Path(

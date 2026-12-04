@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 # ---------------------------------------------------------------------
 
 # Load environment variables before importing application modules.
-load_dotenv()
+load_dotenv(override=True)
 
 
 # ---------------------------------------------------------------------

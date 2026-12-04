@@ -27,7 +27,9 @@ class LLMSettings:
 class LLMProvider(ABC):
     name: str
     default_model: str
-    api_key_env: str
+    # Env var holding the API key. None = the provider authenticates another
+    # way (e.g. Bedrock uses the AWS credential chain) and no key is required.
+    api_key_env: str | None = None
 
     @abstractmethod
     def build(self, settings: LLMSettings, api_key: str) -> BaseChatModel:

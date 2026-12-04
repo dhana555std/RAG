@@ -9,7 +9,7 @@ Open in browser:      http://127.0.0.1:8000/docs
 from dotenv import load_dotenv
 
 # Read .env BEFORE importing our modules, because they read settings at import time.
-load_dotenv()
+load_dotenv(override=True)
 
 from typing import Optional
 

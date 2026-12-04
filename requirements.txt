@@ -6,6 +6,7 @@ langchain-chroma
 langchain-huggingface
 langchain-google-genai
 langchain-xai
+langchain-aws
 
 chromadb
 sentence-transformers

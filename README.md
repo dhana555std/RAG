@@ -1,6 +1,6 @@
 # RAG Application
 
-A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and a pluggable LLM (Grok by default).
+A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and a pluggable LLM (Grok by default; Gemini and AWS Bedrock also built in).
 
 Documents are split into token-aware chunks, embedded locally and stored in a persistent ChromaDB collection. Questions are answered by retrieving the most relevant chunks, reranking them, and asking the LLM to write an answer that cites its sources.
 
@@ -203,12 +203,13 @@ RERANKER_DEVICE=cpu
 API_USERNAME=admin
 API_PASSWORD=change-me
 
-# LLM. Providers: grok (default), gemini
+# LLM. Providers: grok (default), gemini, bedrock
 LLM_PROVIDER=grok
-LLM_MODEL=                 # blank = provider default (grok: grok-4, gemini: gemini-2.5-flash)
+LLM_MODEL=                 # blank = provider default (grok: grok-4, gemini: gemini-2.5-flash, bedrock: us.anthropic.claude-sonnet-4-5-20250929-v1:0)
 LLM_TEMPERATURE=0
 XAI_API_KEY=your_xai_api_key
 # GOOGLE_API_KEY=your_google_api_key   # only when LLM_PROVIDER=gemini
+# AWS_REGION=us-east-1                 # only when LLM_PROVIDER=bedrock (credentials: AWS_PROFILE, or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or an IAM role)
 
 # DOCX page numbers: auto | markers | libreoffice | none (see README)
 DOCX_PAGE_MODE=auto
@@ -232,11 +233,14 @@ DOCX_PAGE_MODE=auto
 | `LIBREOFFICE_PATH` | auto-detected | Full path to LibreOffice's `soffice`. Only needed if it is not on `PATH` or in its default location. Required for `.doc` files. |
 | `API_USERNAME` | — | **Required.** Username for the REST API (HTTP Basic). ASCII only. |
 | `API_PASSWORD` | — | **Required.** Password for the REST API. ASCII only. If either is unset, every request is refused with `500`. |
-| `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok` or `gemini`. See [Adding an LLM provider](#adding-an-llm-provider). |
+| `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok`, `gemini` or `bedrock`. See [Adding an LLM provider](#adding-an-llm-provider). |
 | `LLM_MODEL` | provider default | Model name for the chosen provider. Blank uses the provider's default. |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature. |
 | `XAI_API_KEY` | — | Required when `LLM_PROVIDER=grok`. |
 | `GOOGLE_API_KEY` | — | Required when `LLM_PROVIDER=gemini`. |
+| `AWS_REGION` | — | Required when `LLM_PROVIDER=bedrock`. |
+| `AWS_PROFILE` | — | Optional (bedrock). Named AWS profile or SSO profile. |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | — | Optional (bedrock). Used when no profile or IAM role provides credentials. Leave unset (not blank) otherwise. |
 
 Changing `CHUNK_SIZE`, `CHUNK_OVERLAP` or `EMBEDDING_MODEL` changes how chunks are made. Delete `data/chroma_db` and run the initial load again afterwards.
 

@@ -32,7 +32,7 @@ from generation.llm import create_llm
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / ".env", override=True)
 
 
 # ---------------------------------------------------------------------
