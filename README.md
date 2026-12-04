@@ -1,6 +1,6 @@
 # RAG Application
 
-A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and a pluggable LLM (Grok by default; Gemini and AWS Bedrock also built in).
+A Retrieval-Augmented Generation (RAG) application built with Python, FastAPI, LangChain, ChromaDB, local Hugging Face embeddings, a Cross-Encoder reranker and a pluggable LLM (Grok by default; Gemini and AWS Bedrock, including Amazon Nova and Anthropic Claude, also built in).
 
 Documents are split into token-aware chunks, embedded locally and stored in a persistent ChromaDB collection. Questions are answered by retrieving the most relevant chunks, reranking them, and asking the LLM to write an answer that cites its sources.
 
@@ -112,7 +112,7 @@ RAG/
 
 - Python 3.10 or later
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
-- An API key for your LLM provider (xAI key for Grok, the default; Google key for Gemini)
+- Credentials for your LLM provider: an xAI key (Grok, the default), a Google key (Gemini) or AWS credentials with Bedrock model access (Bedrock)
 - Internet access on the first run (embedding and reranker models are downloaded from Hugging Face and cached)
 - LibreOffice, **required only for legacy `.doc` files**, and an optional fallback for `.docx` page numbers (see [Supported file types](#supported-file-types))
 
@@ -178,7 +178,9 @@ The status bar then shows the venv, and new terminals open inside it.
 
 ## Configuration (.env)
 
-Create `.env` in the project root. **Never commit it.**
+Create `.env` in the project root (copy `.env.example`). **Never commit it.**
+
+> **`.env` wins over shell variables.** Values in `.env` override variables already exported in your shell, IDE run configuration or process manager, so there is one source of truth. To change a setting, edit `.env` and restart the server.
 
 ```env
 # Documents and database
@@ -204,12 +206,21 @@ API_USERNAME=admin
 API_PASSWORD=change-me
 
 # LLM. Providers: grok (default), gemini, bedrock
+# LLM_PROVIDER is the provider NAME only. The model goes in LLM_MODEL.
 LLM_PROVIDER=grok
 LLM_MODEL=                 # blank = provider default (grok: grok-4, gemini: gemini-2.5-flash, bedrock: us.anthropic.claude-sonnet-4-5-20250929-v1:0)
 LLM_TEMPERATURE=0
-XAI_API_KEY=your_xai_api_key
+XAI_API_KEY=your_xai_api_key           # only when LLM_PROVIDER=grok
 # GOOGLE_API_KEY=your_google_api_key   # only when LLM_PROVIDER=gemini
-# AWS_REGION=us-east-1                 # only when LLM_PROVIDER=bedrock (credentials: AWS_PROFILE, or AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, or an IAM role)
+
+# Only when LLM_PROVIDER=bedrock (example: Amazon Nova Pro)
+# LLM_PROVIDER=bedrock
+# LLM_MODEL=us.amazon.nova-pro-v1:0
+# AWS_REGION=us-east-2
+# AWS_PROFILE=default                  # or the two keys below, or an IAM role
+# AWS_ACCESS_KEY_ID=...
+# AWS_SECRET_ACCESS_KEY=...
+# AWS_SESSION_TOKEN=...                # temporary credentials only
 
 # DOCX page numbers: auto | markers | libreoffice | none (see README)
 DOCX_PAGE_MODE=auto
@@ -234,11 +245,11 @@ DOCX_PAGE_MODE=auto
 | `API_USERNAME` | — | **Required.** Username for the REST API (HTTP Basic). ASCII only. |
 | `API_PASSWORD` | — | **Required.** Password for the REST API. ASCII only. If either is unset, every request is refused with `500`. |
 | `LLM_PROVIDER` | `grok` | Which LLM writes answers: `grok`, `gemini` or `bedrock`. See [Adding an LLM provider](#adding-an-llm-provider). |
-| `LLM_MODEL` | provider default | Model name for the chosen provider. Blank uses the provider's default. |
+| `LLM_MODEL` | provider default | Model name for the chosen provider (for Bedrock, a model ID or inference profile such as `us.amazon.nova-pro-v1:0`). Blank uses the provider's default. Do **not** put it in `LLM_PROVIDER` (`bedrock:model` is invalid). |
 | `LLM_TEMPERATURE` | `0` | Sampling temperature. |
 | `XAI_API_KEY` | — | Required when `LLM_PROVIDER=grok`. |
 | `GOOGLE_API_KEY` | — | Required when `LLM_PROVIDER=gemini`. |
-| `AWS_REGION` | — | Required when `LLM_PROVIDER=bedrock`. |
+| `AWS_REGION` | — | Required when `LLM_PROVIDER=bedrock`. Must be a region where your account has access to the chosen model. |
 | `AWS_PROFILE` | — | Optional (bedrock). Named AWS profile or SSO profile. |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | — | Optional (bedrock). Used when no profile or IAM role provides credentials. Leave unset (not blank) otherwise. |
 
@@ -260,7 +271,7 @@ The LLM layer follows the open/closed principle: adding a provider means adding 
    class MyProvider(LLMProvider):
        name = "myprovider"            # value of LLM_PROVIDER
        default_model = "my-model"
-       api_key_env = "MY_API_KEY"
+       api_key_env = "MY_API_KEY"     # or None if it authenticates another way (Bedrock uses the AWS credential chain)
 
        def build(self, settings: LLMSettings, api_key: str):
            from my_sdk import ChatMyModel   # any LangChain chat model
@@ -268,9 +279,11 @@ The LLM layer follows the open/closed principle: adding a provider means adding 
    ```
 
 2. Add `from generation.llm.providers import myprovider` to `generation/llm/providers/__init__.py`.
-3. Install its SDK, set `LLM_PROVIDER=myprovider` and `MY_API_KEY` in `.env`.
+3. Install its SDK, add it to `requirements.txt`, and set `LLM_PROVIDER=myprovider` and `MY_API_KEY` in `.env`.
 
-`generator.py`, `factory.py` and `registry.py` do not change.
+Providers that need extra settings can read them from `settings.extra`, which holds `AWS_REGION`, `AWS_DEFAULT_REGION` and `AWS_PROFILE` when set (see `generation/llm/providers/bedrock.py`).
+
+`generator.py`, `factory.py` and `registry.py` do not change. A provider with `api_key_env = None` skips the API-key check.
 
 ---
 
@@ -639,9 +652,24 @@ Ask about **content written in the documents**. File names and document numbers 
 ## Command-line Q&A (main.py)
 
 ```bash
+# macOS / Linux
+source .venv/bin/activate
 python main.py
 ```
-Starts an interactive question loop in the terminal. It **does not load documents**; run `POST /ingest/initial` first. Type `exit` to stop.
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+python main.py
+```
+Starts an interactive question loop in the terminal and prints each answer with its source citations. It uses the LLM set in `.env`. It **does not load documents**; run `POST /ingest/initial` first (see [Run the API](#run-the-api)). Type `exit` to stop.
+
+The same pipeline is available over HTTP with `curl`:
+
+```bash
+curl -u USER:PASS -X POST localhost:8000/ingest/initial
+curl -u USER:PASS -H 'content-type: application/json' \
+  -d '{"question":"How many days of annual leave do employees get?"}' localhost:8000/query
+```
 
 ---
 
@@ -651,7 +679,7 @@ Starts an interactive question loop in the terminal. It **does not load document
   ```bash
   git ls-files data .env      # must print nothing
   ```
-- `.env` holds the LLM API key and is git-ignored. Do not paste keys into code or commits.
+- `.env` holds the LLM API key or AWS credentials and is git-ignored. Do not paste keys into code or commits.
 - Do not put client or company names, or real document names, in code, commit messages or PR descriptions.
 - Asking a question sends the retrieved chunk text to the configured LLM provider. Loading, chunking and embedding stay on your machine.
 
@@ -692,6 +720,10 @@ Databases built before `doc_id` was introduced have chunks without it. They cann
 | Port 8000 already in use | Stop the other server (Ctrl+C), or add `--port 8001` |
 | Cannot delete `data/chroma_db` on Windows ("used by another process") | Stop the server and `main.py`, then `Get-Process python* \| Stop-Process -Force` and delete again |
 | `XAI_API_KEY is not set` (or `GOOGLE_API_KEY`) | Add the key for your `LLM_PROVIDER` to `.env` in the project root and restart the server |
+| `AWS_REGION is not set` | Set `AWS_REGION` in `.env` when `LLM_PROVIDER=bedrock` |
+| `Unknown LLM_PROVIDER 'bedrock:...'` | `LLM_PROVIDER` takes only the name. Use `LLM_PROVIDER=bedrock` and `LLM_MODEL=us.amazon.nova-pro-v1:0` |
+| Bedrock `AccessDeniedException` / `ValidationException` | Enable model access in the Bedrock console for that region, and use a model ID or inference profile available there |
+| `/query` is slow or times out, error names a different model than `.env` | Restart the server so it reloads `.env`. A server started before the change keeps the old provider |
 | `Unknown LLM_PROVIDER` | Use one of the providers listed in the error message |
 | "unauthenticated requests to the HF Hub" warning | Harmless. Optionally set `HF_TOKEN` for faster model downloads. |
 | ChromaDB distance-metric error | The collection was created with a different metric. Back up and delete `data/chroma_db`, then run the initial load. |
