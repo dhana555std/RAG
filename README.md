@@ -6,6 +6,17 @@ Documents are split into token-aware chunks, embedded locally and stored in a pe
 
 Everything is available through a REST API (FastAPI), so documents can be loaded, added, updated and deleted one at a time, and questions can be asked programmatically (for example by an evaluation framework).
 
+### Models in use
+
+| | Setting | Value |
+|---|---|---|
+| **LLM** | `LLM_PROVIDER` / `LLM_MODEL` | AWS Bedrock, Amazon Nova Pro (`us.amazon.nova-pro-v1:0`), region `us-east-2`, temperature 0 |
+| **Embedding model** | `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` (384-dim, reads the first 256 tokens of a chunk) |
+| **Embedding device** | `EMBEDDING_DEVICE` | `cpu` |
+| **Reranker model** | `RERANKER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` (device `cpu`, `RERANKER_DEVICE`) |
+
+The embedding and reranker models run locally and are downloaded from Hugging Face on first use. Only the retrieved chunk text is sent to the LLM. These are the values in the maintainer's `.env`; every one can be changed there (see [Configuration](#configuration-env)).
+
 ---
 
 ## Contents
